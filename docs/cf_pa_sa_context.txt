@@ -1,0 +1,272 @@
+CF PA vs SA Competition Modeling Project -- Context File
+==========================================================
+Patrick Gao & Ethan Zhang
+GitHub: https://github.com/patrickgao2027/ESAPPM321
+Last updated: 2026-11-18
+
+
+PROJECT OVERVIEW
+----------------
+Title: Modeling Staphylococcus Aureus and Pseudomonas Aeruginosa Interactions
+       in the Lungs of Cystic Fibrosis Patients
+
+Goal: Model the competitive behavior of Pseudomonas aeruginosa (PA) and
+Staphylococcus aureus (SA) in CF patient lungs using competitive Lotka-Volterra
+ODEs, fit parameters from clinical microbiome data, and explore ecological
+scenarios including antibiotic treatment and CFTR modulator therapy.
+
+
+BIOLOGICAL BACKGROUND
+---------------------
+Cystic Fibrosis (CF):
+- Caused by mutations in the CFTR gene; results in mucus buildup in lungs,
+  pancreatic insufficiency, and liver disease
+- ~40,000 people living with CF in the US
+- Life expectancy has increased significantly with CFTR modulators (e.g.,
+  Trikafta, approved 2019-2021 for different age groups)
+
+SA (Staphylococcus aureus):
+- Dominant pathogen in children with CF
+- Resistance types:
+    - SCV (small colony variants): Bactrim-resistant
+    - MRSA: ~20-25% of CF patients
+    - VISA: vancomycin-intermediate resistant
+- Survives PA competition via SCV phenotype and fermentative metabolism
+  (produces lactate that PA preferentially consumes as carbon source)
+
+PA (Pseudomonas aeruginosa):
+- Prevalence increases with patient age; becomes dominant in adults
+- Usually acquired from environment
+- Hard to test for drug susceptibility
+- Usually treated with aerosolized tobramycin
+- Outcompetes SA via secreted toxins and allelopathic compounds
+- Accumulates mutations over time in chronically infected airways, eventually
+  allowing SA coexistence
+
+Interaction:
+- PA initially outcompetes SA but long-run coexistence is observed in vitro
+  (Limoli et al. 2017)
+- "The isolation of S. aureus and P. aeruginosa from the same lobe of CF lungs
+  suggests that they share the same ecological niche and interact in vivo"
+- PA-SA interaction is more complex in vivo than dual-species in vitro models
+  suggest, due to other microbes and host factors
+
+
+CORE MODEL EQUATIONS
+--------------------
+Competitive Lotka-Volterra ODEs:
+
+    dS/dt = r_s * S * (1 - (S + alpha_sp * P) / K_s)
+    dP/dt = r_p * P * (1 - (P + alpha_ps * S) / K_p)
+
+Where:
+    S       = SA population (relative abundance or CFU)
+    P       = PA population (relative abundance or CFU)
+    r_s     = SA intrinsic growth rate
+    r_p     = PA intrinsic growth rate
+    K_s     = SA carrying capacity
+    K_p     = PA carrying capacity
+    alpha_sp = competition coefficient (effect of PA on SA)
+    alpha_ps = competition coefficient (effect of SA on PA)
+
+Ecological interpretation:
+- alpha > 1: interspecific competition stronger than intraspecific (exclusion likely)
+- alpha < 1: intraspecific competition stronger (coexistence possible)
+- With alpha_sp ~ 5.9 and alpha_ps ~ 1.9: PA is the stronger competitor,
+  consistent with PA-driven SA suppression observed clinically
+
+
+MECHANISTIC EXTENSION: Resource Competition + PA Allelopathy
+-------------------------------------------------------------
+Based on Emory thesis (Greenberg 2020) -- the preferred model over simple LV.
+
+PA produces an extracellular allelopathic agent A:
+    - SA is killed at rate proportional to [A], SA density, and rate constant gamma
+    - PA produces A proportional to its growth rate, density, and parameter beta
+
+This captures the documented mechanism of PA secreting antimicrobial compounds
+that inhibit SA growth, rather than just abstracting it into alpha_sp.
+
+
+PARAMETERS
+----------
+Growth rates (Pajon et al., eLife 2023, PMC10174691):
+    r_s (SA monoculture): 0.50 +/- 0.09 log10 CFU/h
+    r_p (PA monoculture): 0.42 +/- 0.06 log10 CFU/h
+    r_s (SA co-culture 1:1): 0.13 +/- 0.10 (reduced by PA)
+    r_p (PA co-culture 1:1): 1.00 +/- 0.05 (unchanged or slightly increased)
+
+Carrying capacities (Cendra et al.):
+    K_s ~ 10^5 to 10^7 CFU/well
+    K_p ~ 10^7 to 10^8 CFU/well
+    Note: need to project these into relative abundance space for Zhao 2025 data
+
+Competition coefficients (estimated from Zhao et al. 2025 dataset):
+    alpha_sp = 5.893
+        median(SA | PA absent)  = 0.083
+        median(SA | PA present) = 0.014
+        ratio = 0.083 / 0.014 ~ 5.9
+
+    alpha_ps = 1.860
+        median(PA | SA absent)  = 0.419
+        median(PA | SA present) = 0.226
+        ratio = 0.419 / 0.226 ~ 1.9
+
+Co-culture growth table (Pajon et al.):
+    Species | Condition       | Ratio  | mu_max (log10CFU/h) | Lag (h) | CFUmax
+    MRSA    | Monoculture     | -      | 0.50 +/- 0.09       | 3.0     | 9.32
+    MRSA    | Co-culture      | 1:1    | 0.13 +/- 0.10       | 25.0    | 7.12
+    MRSA    | Co-culture      | 1:100  | 0.73 +/- 0.03       | 3.0     | 8.59
+    MRSA    | Co-culture      | 100:1  | 0.40 +/- 0.04       | 2.3     | 8.51
+    PA      | Monoculture     | -      | 0.42 +/- 0.06       | 3.0     | 8.92
+    PA      | Co-culture      | 1:1    | 1.00 +/- 0.05       | 1.0     | 9.19
+    PA      | Co-culture      | 1:100  | 0.59 +/- 0.29       | 1.0     | 9.62
+    PA      | Co-culture      | 100:1  | 0.50 +/- 0.14       | 1.7     | 7.56
+
+
+DATA SOURCES
+------------
+1. Boyne Lab Registry (Lurie Children's Hospital)
+   - 143 CF/PCD patient samples
+   - 8 unique test samples with both PA and SA present and quantified
+   - Age range: 2-23 years (critical range for SA-to-PA transition)
+   - Format: CSV after bioinformatic processing of raw sequencing data
+   - Sample types: oropharyngeal swabs, sputum, nasal swabs, BAL
+     (note: swab accuracy is contested -- Goddard et al., Lu et al., Eyns et al.)
+   - Mostly cross-sectional (1-2 samples per patient, not longitudinal)
+   - PCD patients: drop initially, add back for sensitivity analysis
+     (CF and PCD treated nearly identically clinically -- Pereira et al. 2023)
+
+2. Zhao et al. 2025 (Zenodo: https://zenodo.org/records/15801571)
+   - 4,026 CF sputum microbiome samples from 36 published studies
+   - Variables: relative abundances of bacterial genera
+   - Used for: initial conditions, competition coefficient estimation
+   - Longitudinal pairing not yet ready (preprint); cross-sectional use only
+   - Preprint: https://www.medrxiv.org/content/10.1101/2025.05.07.25326893v2
+
+3. Additional / backup data sources
+   - O'Connor et al. (PMC8494354): bacterial communities in lower airways, early childhood CF
+   - https://respire.dartmouth.edu/ (can pull from this)
+   - PMC5773228 (has XLSX but small sample size)
+
+
+PLANNED MODEL EXTENSIONS
+------------------------
+1. CFTR modulator term (Trikafta):
+   - Reduces bacterial load for both species
+   - Critical: data collected from 2020 onward, so many patients on Trikafta
+   - Reference: Nichols et al. (J Clin Invest 2023, PMC10178839)
+
+2. Antibiotic treatment equations:
+   - Killing terms for both species
+   - Possibly species-specific (tobramycin targets PA; Bactrim/vancomycin target SA)
+
+3. Single-species colonization scenarios:
+   - What happens when only PA or only SA is initially present?
+   - Invasion analysis
+
+4. Age-dependent / time-varying coefficients:
+   - PA prevalence shifts dramatically in late teens/early twenties
+   - Introduce time-varying r_p(t), r_s(t), or alpha(t)
+
+5. Sensitivity analysis:
+   - Vary all parameters across reported uncertainty ranges
+   - Key outputs: coexistence vs. exclusion boundary, time to dominance
+
+
+READING ORDER AND KEY REFERENCES
+---------------------------------
+Critical path (model building):
+1. Limoli et al. (mBio 2017, PMC5362032)
+   - In vitro PA vs SA competition; PA outcompetes initially but coexistence emerges
+   - PA-SA coinfection: PA has 2x less competitiveness vs SA than in monoculture
+   - PA accumulates mutations over time allowing SA survival
+
+2. Emory thesis -- Greenberg 2020 (etd.library.emory.edu/concern/etds/5999n4665)
+   - Tests resource competition, allelopathy, and contact-dependent ODEs head-to-head
+   - Actual differential equations; parameters derived from wet lab
+   - Figure 2 (resource competition simulations) is the key figure
+   - Use: resource competition + PA secretion model
+
+3. Schmidt & Reichl (J Math Biology 2006, Springer link.springer.com/article/10.1007/s00285-006-0012-3)
+   - Formalizes Emory thesis: Monod kinetics, chemostat ODEs, metabolic by-products
+   - Mathematical backbone for resource-explicit model
+
+Supporting papers (methods justification):
+4. Cantone et al. (Frontiers Physiology 2017, PMC5582318)
+   - Taxonomy of ODE, Boolean, stochastic, ABM frameworks for bacterial lung infection
+
+5. Minucci, Heise & Reynolds (Frontiers Applied Math 2020, PMC10265647 -- check URL)
+   - Immune-coupled models; neutrophil ODE clearance terms (delta_i(t) * I structure)
+
+6. PMC10265647 (Frontiers Microbiology 2023)
+   - Generalized LV fitted to longitudinal culture data with treatment as covariate
+   - Closest paper to what you would implement on Boyne Lab data
+   - Handles irregular visit spacing
+
+7. NTM PDE paper (PMC13596621, 2025)
+   - Spatial/PDE model; skim for sensitivity analysis on mucus viscosity/diffusivity
+   - Only relevant if spatial structure matters for your data
+
+8. de Dios Caballero et al. (mBio 2017, PMC5615197)
+   - Predator bacteria (Vampirovibrio, Bdellovibrio) in CF lungs
+   - LV simulation: predator populations < 1% always survive, > 20% always die
+
+Background / biology:
+- Biswas & Götz (Front Cell Infect Microbiol 2022, PMC8770549) -- mechanisms review
+- Gilligan PH (Clin Lab Med 2014, PMC7115738) -- diagnostic microbiology update
+- Nichols et al. (J Clin Invest 2023, PMC10178839) -- CFTR modulators and microbiome
+- Pajon et al. (eLife 2023, PMC10174691) -- metabolism-growth interactions, parameter source
+- Pereira et al. (Respir Med 2023) -- CF vs PCD similarities
+
+
+NUMERICAL / COMPUTATIONAL NOTES
+---------------------------------
+- ODE system is 2D (simple LV) or 3D+ (resource-explicit with allelopathic agent A)
+- scipy.integrate.solve_ivp (RK45) is appropriate for initial implementation
+- Phase plane / nullcline analysis: solve for dS/dt = 0 and dP/dt = 0 analytically
+- Stability analysis: Jacobian eigenvalues at equilibrium points
+  (4 equilibria for LV: (0,0), (K_s,0), (0,K_p), coexistence point)
+- Parameter estimation from cross-sectional data: treat alpha_sp and alpha_ps
+  as effect size estimates, not fitted ODE parameters (data is not time-series)
+- For fitting to Boyne Lab time-series (8 samples): consider least-squares ODE fitting
+  or approximate Bayesian computation (ABC) given small n
+- Sensitivity analysis: Latin hypercube sampling over parameter ranges,
+  compute outcome metrics (coexistence binary, time to 90% dominance, etc.)
+
+
+PROJECT RESEARCH QUESTION
+--------------------------
+How do SA and PA compete, grow, and interact within the CF lung ecosystem?
+
+Sub-objectives:
+1. Characterize coexistence: how do measured abundances and relative dominance
+   vary across samples and over time (where longitudinal data exists)?
+2. Model competition: can a competitive LV model reproduce plausible patterns
+   of coexistence, competitive exclusion, or dominance?
+3. Explore ecological scenarios: how do differences in growth rates and
+   competitive effects change predicted outcomes? How do CFTR modulators
+   or antibiotics change model predictions?
+
+
+REPO STRUCTURE (suggested)
+---------------------------
+cf-pa-sa-model/
+    data/
+        raw/            # Zhao 2025 CSV, Boyne Lab CSV (do not commit PHI)
+        processed/      # cleaned, filtered, normalized
+    src/
+        ingest.py       # data loading, cleaning, filtering
+        lv_model.py     # ODE definitions, solve_ivp wrappers
+        param_est.py    # competition coefficient estimation from cross-sectional data
+        sensitivity.py  # LHS sampling, sensitivity analysis
+        phase_plane.py  # nullcline computation, equilibrium analysis
+        viz.py          # plots (phase planes, time series, heatmaps)
+    notebooks/
+        01_data_exploration.ipynb
+        02_competition_coefficients.ipynb
+        03_ode_simulations.ipynb
+        04_sensitivity_analysis.ipynb
+    tests/
+    README.md
+    requirements.txt

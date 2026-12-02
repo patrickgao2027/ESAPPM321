@@ -59,16 +59,7 @@ def calculate_equilibria(K_s, K_p, alpha_sp, alpha_ps):
         P_star = (
             K_p - alpha_ps * K_s
         ) / denominator
-
-        if S_star > 0 and P_star > 0:
-
-            equilibria["Coexistence"] = (
-                S_star, P_star
-            )
-
-        else:
-
-            equilibria["Coexistence"] = None
+        equilibria["Coexistence"] = (S_star, P_star)
 
     return equilibria
 

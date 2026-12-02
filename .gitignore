@@ -1,4 +1,9 @@
 *.csv
 __pycache__/
+.ipynb_checkpoints/
 figures/
 data/
+processed/
+results/
+*.log
+.claude/settings.local.json

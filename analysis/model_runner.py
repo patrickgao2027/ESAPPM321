@@ -1,11 +1,16 @@
 
 import os
+import sys
 import numpy as np
 import matplotlib.pyplot as plt
 
 from scipy.integrate import solve_ivp
 
-from baseline_model import (
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # CF_Math/
+sys.path.insert(0, os.path.join(ROOT, "model"))
+FIG_DIR = os.path.join(ROOT, "results", "figures")
+
+from baseline_model import (  # noqa: E402
     competition_model,
     calculate_equilibria,
     calculate_stability,
@@ -27,7 +32,7 @@ K_ratios = [1, 10, 100, 1000, 10000]
 alpha_sp = 5.893
 alpha_ps = 1.860
 
-os.makedirs("figures", exist_ok=True)
+os.makedirs(FIG_DIR, exist_ok=True)
 
 # ==========================================
 # 2. SYMBOLIC FIXED-POINT ANALYSIS
@@ -64,15 +69,13 @@ for K_ratio in K_ratios:
     for name, values in equilibria.items():
 
         if values is None:
-            print(f"{name}: Not biologically feasible")
+            print(f"  {name:<14} denominator = 0, no unique fixed point")
 
         else:
             S, P = values
-
-            print(
-                f"{name}: SA = {S:.4f}, "
-                f"PA = {P:.4f}"
-            )
+            feasible = S >= 0 and P >= 0
+            status = "feasible" if feasible else "infeasible"
+            print(f"  {name:<14} S* = {S:>10.4f},  P* = {P:>10.4f}  ({status})")
 
 
 # ==========================================
@@ -226,7 +229,7 @@ ax2.axhline(0, color="gray", linewidth=0.5)
 ax2.axvline(0, color="gray", linewidth=0.5)
 
 plt.tight_layout()
-plt.savefig("figures/phase_portrait.png", dpi=300)
+plt.savefig(os.path.join(FIG_DIR, "phase_portrait.png"), dpi=300)
 plt.close()
 
-print("\nAll figures saved to figures/")
+print(f"\nAll figures saved to {FIG_DIR}")

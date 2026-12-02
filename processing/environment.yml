@@ -1,0 +1,14 @@
+name: cf16s
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.11
+  - pandas
+  - openpyxl
+  - cutadapt
+  - pigz
+  - r-base=4.4
+  - bioconductor-dada2
+  - tbb=2020.3          # dada2 binary needs the pre-2021 TBB API (tbb::task)
+  - r-jsonlite

@@ -1,0 +1,434 @@
+CF PA–SA BACTERIAL COMPETITION PROJECT CODEX PROJECT CONTEXT / HANDOFF
+Last updated: November 18, 2026
+
+============================================================ 1. PROJECT
+OVERVIEW ============================================================
+
+This project investigates ecological competition between two important
+cystic-fibrosis (CF) airway pathogens:
+
+-   Pseudomonas aeruginosa (PA), a Gram-negative bacterium.
+-   Staphylococcus aureus (SA), a Gram-positive bacterium.
+
+The central research question is:
+
+How do PA and SA interact and compete in CF airways, and under what
+ecological conditions does one species dominate, both persist, or
+competitive exclusion occur?
+
+The project connects clinical CF microbiome data with a two-species
+competitive Lotka–Volterra (LV) model. The computational goals are to
+process clinical microbiome data, investigate empirical estimation of
+interaction parameters, analyze equilibria and stability, run numerical
+simulations, and evaluate parameter sensitivity and uncertainty.
+
+IMPORTANT SCOPE: This is specifically a PA–SA ecological competition
+project. It is not primarily an exacerbation prediction, FEV1
+prediction, or clinical disease-progression project.
+
+The intended end product is a reproducible computational research
+pipeline: clinical microbiome data -> data processing/statistics ->
+parameter estimation or constraints -> mathematical analysis ->
+numerical simulations -> biological interpretation.
+
+============================================================ 2. CURRENT
+MATHEMATICAL MODEL
+============================================================
+
+The current model is the two-species competitive Lotka–Volterra system:
+
+dS/dt = rS * S * (1 - (S + alpha_SP * P) / KS)
+
+dP/dt = rP * P * (1 - (P + alpha_PS * S) / KP)
+
+Definitions:
+
+S(t) = SA population abundance at time t P(t) = PA population abundance
+at time t rS = intrinsic growth rate of SA rP = intrinsic growth rate of
+PA KS = carrying capacity of SA KP = carrying capacity of PA alpha_SP =
+competitive effect of PA on SA (appears in the SA equation) alpha_PS =
+competitive effect of SA on PA (appears in the PA equation)
+
+The subscripts are important. alpha_SP is the effect of P on S; alpha_PS
+is the effect of S on P.
+
+Under this formulation, the alpha coefficients are dimensionless. They
+are not automatically equal to raw relative-abundance ratios or
+regression coefficients. Any empirical estimator must be justified in
+relation to the model’s parameterization.
+
+CURRENT EXPLORATORY PARAMETERS:
+
+rS = 0.40 rP = 0.30 alpha_SP approximately 5.9 alpha_PS approximately
+1.9
+
+The growth rates are preliminary literature-informed values, not
+estimates identified from the clinical snapshot data.
+
+CARRYING CAPACITY NORMALIZATION:
+
+To avoid assigning unsupported absolute CFU carrying capacities, the
+project has explored normalizing:
+
+KS = 1 RK = KP / KS
+
+Initial RK values explored: 1, 10, 100, 1000, 10000
+
+These are exploratory relative carrying-capacity scenarios, not measured
+biological carrying capacities.
+
+============================================================ 3. CLINICAL
+MICROBIOME DATA
+============================================================
+
+Primary dataset: Zhao et al. (2025), Zenodo DOI:
+https://doi.org/10.5281/zenodo.15801571
+
+Known dataset description: - Approximately 4,026 CF sputum microbiome
+samples. - Data compiled from 36 published studies. - Genus-level
+bacterial relative abundance information. - Samples subsampled to 2,000
+sequencing reads. - Approximately 1,184 patients represented, with
+possible repeated samples.
+
+The exact files, column names, taxonomic resolution, patient
+identifiers, study identifiers, and collection-date fields must be
+inspected directly before analysis. Do not assume that every sample has
+a patient ID or usable longitudinal metadata.
+
+IMPORTANT DATA LIMITATIONS:
+
+1.  Relative abundance is compositional and is not the same as absolute
+    bacterial abundance or CFU.
+2.  A relative abundance can decrease because another organism
+    increases, even if the organism’s absolute abundance does not
+    change.
+3.  Sequencing read counts do not directly measure bacterial growth
+    rates.
+4.  Cross-sectional associations do not establish causation or direct
+    competitive suppression.
+5.  Study-level differences, sequencing protocols, patient
+    characteristics, and sample collection can confound apparent
+    associations.
+6.  Genus-level data may not distinguish species-level strains or all
+    relevant biological interactions.
+
+Do not overstate what can be inferred from this dataset.
+
+============================================================ 4. CURRENT
+EXPLORATORY COMPETITION-COEFFICIENT ESTIMATES
+============================================================
+
+The current exploratory estimates were derived from median
+abundance-ratio comparisons in the clinical dataset:
+
+alpha_SP approximately 0.083 / 0.014 = 5.893
+
+alpha_PS approximately 0.4195 / 0.2255 = 1.860
+
+For the current model baseline, these have been rounded to:
+
+alpha_SP approximately 5.9 alpha_PS approximately 1.9
+
+These should be described as abundance-derived exploratory proxies, NOT
+as validated or directly identified Lotka–Volterra competition
+coefficients.
+
+The estimation procedure needs to be documented and independently
+reproduced from the raw data. Confirm precisely which groups,
+conditional distributions, medians, and denominators produced the four
+values above. Do not assume their meaning if the underlying calculation
+is unavailable.
+
+A major research priority is to determine whether these estimates can be
+replaced or supported by more statistically defensible methods.
+
+Potential approaches to investigate:
+
+-   Prevalence and co-occurrence analysis.
+-   Conditional abundance distributions.
+-   Correlation and association analysis, with compositional-data
+    limitations addressed.
+-   Compositional transformations and appropriate regression methods.
+-   Study-stratified or study-adjusted analyses.
+-   Patient-level longitudinal analysis if repeated samples and dates
+    are available.
+-   Bootstrap uncertainty intervals.
+-   Alternative estimators and robustness comparisons.
+
+Longitudinal data, if available, may be more informative for dynamic
+parameter estimation, but repeated observations and time intervals must
+be verified. Do not infer temporal dynamics from unordered
+cross-sectional samples.
+
+A key conceptual issue: a cross-sectional relative-abundance ratio is
+not automatically the dimensionless alpha coefficient in the LV
+equations. Explain and justify any mapping from empirical statistics to
+model parameters.
+
+============================================================ 5.
+EQUILIBRIA AND STABILITY
+============================================================
+
+The model has four standard equilibrium candidates.
+
+A. Extinction: (S, P) = (0, 0)
+
+B. SA-only: (S, P) = (KS, 0)
+
+C. PA-only: (S, P) = (0, KP)
+
+D. Interior coexistence equilibrium:
+
+S* = (KS - alpha_SP * KP) / (1 - alpha_SP * alpha_PS)
+
+P* = (KP - alpha_PS * KS) / (1 - alpha_SP * alpha_PS)
+
+The interior equilibrium is biologically feasible only if both S* and P*
+are positive. Always check positivity before interpreting it.
+
+The Jacobian is:
+
+J(S,P) = [ [rS * (1 - (2S + alpha_SPP)/KS), -rSalpha_SPS/KS],
+[-rPalpha_PSP/KP, rP * (1 - (2P + alpha_PSS)/KP)]]
+
+At each equilibrium, calculate: - Trace of the Jacobian. - Determinant
+of the Jacobian. - Eigenvalues. - Local stability classification.
+
+For a two-dimensional system: - det(J) < 0: saddle. - det(J) > 0 and
+tr(J) < 0: locally asymptotically stable. - det(J) > 0 and tr(J) > 0:
+unstable. - Degenerate or zero-eigenvalue cases require additional
+analysis.
+
+CRITICAL COMPETITION THRESHOLD:
+
+The product alpha_SP * alpha_PS is important.
+
+Current exploratory product: 5.9 * 1.9 = 11.21
+
+For positive competition coefficients: - If alpha_SP * alpha_PS < 1,
+stable interior coexistence is possible when the carrying-capacity
+conditions are also satisfied. - If alpha_SP * alpha_PS > 1, any
+positive interior coexistence equilibrium is a saddle. - If the product
+equals 1, the interior-equilibrium formulas are singular and the special
+case must be analyzed separately.
+
+For alpha_SP * alpha_PS > 1, the interior equilibrium is positive when:
+
+1 / alpha_SP < RK < alpha_PS
+
+where RK = KP / KS.
+
+Within that interval, the interior equilibrium is a saddle. This can
+create alternative outcomes depending on initial conditions and the
+basins of attraction of the single-species equilibria.
+
+For the current rounded coefficients, the interval is approximately:
+
+0.1695 < RK < 1.9
+
+Always calculate using the actual parameter values rather than relying
+on rounded values.
+
+The growth rates rS and rP affect the Jacobian eigenvalues and time
+scales, but for positive growth rates they do not change the basic
+positivity conditions or the competition-product threshold in this
+standard model. Carrying capacities do affect interior-equilibrium
+feasibility.
+
+============================================================ 6. INITIAL
+CONDITIONS AND NUMERICAL MODELING
+============================================================
+
+The model’s coordinate axes are invariant. If S(0) = 0, the
+deterministic model cannot generate SA from zero; likewise, if P(0) = 0,
+it cannot generate PA from zero.
+
+Numerical simulations should explore: - Both species initially
+present. - SA initially absent. - PA initially absent. - Very low
+initial abundance of one species. - Different initial abundance
+ratios. - Different carrying-capacity ratios. - Parameter uncertainty
+and alternative parameter sets.
+
+Use scipy.integrate.solve_ivp for ODE integration.
+
+Check numerical integration success, tolerances, time horizon, and
+whether the trajectory has approached an equilibrium. Do not classify an
+outcome based only on a short simulation or a visually flat plot.
+
+For biologically meaningful nonnegative initial conditions and positive
+parameters, solutions should remain nonnegative. Numerical handling
+should detect and report unexpected negative values rather than silently
+hiding them.
+
+============================================================ 7.
+SCIENTIFIC QUESTIONS TO PRIORITIZE
+============================================================
+
+1.  Can the current alpha estimates be reproduced from the original
+    clinical data?
+2.  Are the estimates actually interpretable as LV competition
+    coefficients?
+3.  How sensitive are the estimates to zeros, prevalence filters, study
+    effects, and compositionality?
+4.  Can repeated patient samples support longitudinal association or
+    dynamic estimation?
+5.  How does RK = KP/KS affect the existence of the interior
+    equilibrium?
+6.  How do initial conditions affect the final dominant species when the
+    interior equilibrium is a saddle?
+7.  Which parameters most strongly affect trajectories and outcomes?
+8.  How robust are conclusions to uncertainty in alpha_SP and alpha_PS?
+9.  Do observed clinical abundance patterns agree with the model’s
+    qualitative predictions?
+10. What biological mechanisms are omitted by the simple two-species LV
+    model?
+
+Keep biological interpretation appropriately cautious. The LV model is a
+simplified ecological model, not a complete mechanistic representation
+of the CF airway.
+
+============================================================ 8.
+RECOMMENDED SOFTWARE ARCHITECTURE
+============================================================
+
+Suggested repository structure (adapt to any existing repository rather
+than imposing it blindly):
+
+cf-bacterial-competition/ README.md requirements.txt config/
+model_parameters.yaml data/ raw/ processed/ metadata/ notebooks/
+01_data_exploration.ipynb 02_abundance_analysis.ipynb
+03_competition_estimation.ipynb 04_equilibrium_analysis.ipynb
+05_sensitivity_analysis.ipynb src/ data/ loading.py preprocessing.py
+quality_control.py estimation/ abundance_statistics.py association.py
+regression.py uncertainty.py models/ competitive_lv.py equilibria.py
+jacobian.py simulation/ trajectories.py parameter_sweeps.py
+initial_conditions.py analysis/ stability.py sensitivity.py
+bifurcation.py visualization/ trajectories.py phase_portraits.py
+stability_maps.py sensitivity_plots.py tests/ test_model.py
+test_equilibria.py test_stability.py test_preprocessing.py outputs/
+figures/ tables/ simulation_results/
+
+This is a proposed organization, not an instruction to create every file
+immediately. First inspect the existing repository, files, scripts, and
+conventions.
+
+============================================================ 9.
+TECHNICAL STACK
+============================================================
+
+Recommended Python tools:
+
+-   pandas and NumPy: data manipulation and arrays.
+-   SciPy: numerical integration, optimization, statistics.
+-   SymPy: symbolic equations, Jacobians, and equilibrium calculations.
+-   statsmodels: statistical modeling and regression.
+-   scikit-learn: selected regression and machine-learning utilities.
+-   scikit-bio or other appropriate compositional-data tools: microbiome
+    analysis.
+-   Matplotlib and optionally Seaborn/Plotly: visualization.
+-   pytest: automated tests.
+-   YAML configuration: centralized parameter settings.
+-   Git: version control and reproducibility.
+
+Potential advanced methods, only when justified: - Bootstrap confidence
+intervals. - Profile likelihood and identifiability analysis. - Latin
+hypercube sampling. - Sobol global sensitivity indices. - Parameter
+uncertainty propagation. - Bifurcation analysis. - Bayesian parameter
+estimation, if a defensible likelihood and adequate data are available.
+
+============================================================ 10.
+IMPLEMENTATION PRIORITIES
+============================================================
+
+PRIORITY 1 — REPRODUCIBLE DATA PIPELINE
+
+-   Inspect the raw dataset and metadata.
+-   Document all columns and taxonomic features.
+-   Identify the exact PA and SA variables.
+-   Verify identifiers, dates, study labels, and repeated samples.
+-   Assess zeros, missingness, prevalence, and sample quality.
+-   Reproduce the current abundance summaries and coefficient
+    calculations.
+-   Preserve raw files and make all processing reproducible.
+
+PRIORITY 2 — IMPROVE PARAMETER ESTIMATION
+
+-   Document the current median-ratio estimator precisely.
+-   Evaluate whether it estimates the model’s alpha parameters.
+-   Compare alternative estimators.
+-   Account for compositionality and study heterogeneity.
+-   Quantify uncertainty.
+-   Distinguish statistical association from mechanistic competition.
+
+PRIORITY 3 — AUTOMATED MATHEMATICAL ANALYSIS
+
+Given a parameter set, automatically: - Calculate all equilibrium
+candidates. - Check feasibility and positivity. - Calculate the
+Jacobian. - Compute eigenvalues, trace, and determinant. - Classify
+stability. - Compare numerical and analytical results.
+
+PRIORITY 4 — NUMERICAL SIMULATION
+
+-   Implement the ODE model with solve_ivp.
+-   Run trajectories for multiple initial conditions.
+-   Sweep carrying-capacity ratios and competition coefficients.
+-   Save numerical results in structured formats.
+-   Generate phase portraits and time-series plots.
+
+PRIORITY 5 — SENSITIVITY AND UNCERTAINTY
+
+-   Vary each parameter systematically.
+-   Explore interactions between parameters.
+-   Propagate uncertainty in competition coefficients.
+-   Identify robust versus fragile conclusions.
+-   Produce stability-region and outcome maps.
+
+PRIORITY 6 — MODEL VALIDATION AND INTERPRETATION
+
+-   Compare model predictions with observed clinical patterns.
+-   State which findings are empirical and which are simulated.
+-   Identify model limitations and omitted mechanisms.
+-   Avoid causal claims unsupported by the data.
+
+============================================================ 11. CODING
+AND RESEARCH INSTRUCTIONS FOR CODEX
+============================================================
+
+Act as a careful scientific software engineering and computational
+biology collaborator.
+
+Before making substantial changes: 1. Inspect the existing repository
+and files. 2. Understand the current implementation and data schema. 3.
+Identify existing functionality before creating duplicates. 4. State
+assumptions and expected inputs/outputs. 5. Make changes incrementally.
+6. Run relevant tests and validate results.
+
+Code quality: - Write modular, reusable functions. - Use clear names,
+type hints where useful, and docstrings. - Centralize parameters rather
+than hardcoding them throughout the project. - Validate input ranges and
+parameter combinations. - Handle missing values, zeros, and invalid data
+explicitly. - Preserve raw data. - Make transformations reproducible. -
+Save intermediate data and outputs. - Add tests for mathematical
+identities and known analytical cases. - Do not silently drop
+observations or suppress warnings. - Do not claim a simulation converged
+without checking it.
+
+Scientific integrity: Always distinguish: 1. Directly observed clinical
+data. 2. Quantities calculated from observed data. 3. Statistically
+estimated parameters. 4. Literature-derived parameters. 5. Assumed
+parameters. 6. Numerical model predictions.
+
+When proposing an estimator or model extension, explain: - What quantity
+it estimates. - Its assumptions. - Whether it is identifiable from the
+available data. - Its limitations. - How it will be validated.
+
+Do not turn exploratory estimates into asserted biological facts. Do not
+confuse relative abundance with absolute population abundance. Do not
+interpret association as causation.
+
+When reporting results, include both the computational result and its
+mathematical/biological interpretation.
+
+The overarching objective is a transparent, reproducible, scientifically
+defensible pipeline connecting CF clinical microbiome data to parameter
+estimation and numerical analysis of PA–SA competition.
