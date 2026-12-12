@@ -1,12 +1,8 @@
 """
-Step 4: build the model-ready tables from processed/pa_sa_combined.csv.
-Same cleaning as notebooks/datapull.ipynb (cells 2-8), as a script.
+Step 4: clean the combined table into processed/clean/pa_sa_fit.csv (CF samples, >= 1000 reads,
+presence = abundance > 0.01, state = SA/PA/both/none).
 
-Outputs (processed/clean/):
-    pa_sa_fit.csv              samples used by every fit (sequenced, CF, enough reads)
-    pa_sa_muhlebach_supp.csv   Muhlebach 2018 AREST CF culture-based rows (supplementary check only)
-
-Usage (from the CF_Math folder, after processing/run_pipeline.sh):
+Usage (from the CF_Math folder, after steps 01-03 have run for every dataset):
     python processing/04_clean_fit_table.py
 """
 from pathlib import Path
@@ -24,6 +20,7 @@ MUHL = "Muhlebach2018_AREST_CF"
 
 
 def main():
+    """Filter to usable CF samples, add genus abundances, presence/state and IDs, then save the tables."""
     pd.set_option("display.width", 200)
     df = pd.read_csv(RAW_PATH, low_memory=False)
     print(f"{RAW_PATH.name}: {df.shape[0]} rows from {df.dataset.nunique()} datasets")

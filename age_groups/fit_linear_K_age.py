@@ -1,36 +1,13 @@
 """
-Staged fit with carrying capacity as a linear function of age (option B).
+Option 2 model: K_s(age), K_p(age) linear (from find_K_by_age.py), one constant alpha pair.
+Fits the alphas on co-infected trajectories with K and r fixed. Other scripts import Kage,
+simulate, equilibrium, loss and limits from this file.
 
-    K      K_s(age) = b0_s + b1_s * age,  K_p(age) = b0_p + b1_p * age
-           from carrying_capacity/find_K_by_age.py (least squares on per-patient single-species
-           peaks; results/carrying_capacity/K_by_age.json). Fixed, never refitted here.
-    r      default (--r-source coinfected): r_s, r_p fitted with the alphas on the co-infected
-           trajectories by age_groups/refit_r_coinfected.py (full mode), then held fixed here.
-           --r-source stretches: the first version, one logistic r per species refitted on the
-           single-species stretches with each stretch using K at its own mean age.
-    alpha  fitted on co-infected trajectories with K(age) and r fixed. Model (t = age in years):
-               dS/dt = r_s S (1 - (S + a_sp P) / K_s(t))
-               dP/dt = r_p P (1 - (P + a_ps S) / K_p(t))
-           Two versions:
-               constant  one (a_sp, a_ps) for all ages
-               split     one pair for pediatric (< 18) and one for adult (>= 18); trajectories are
-                         split at 18, as in age_groups/fit_by_age_group.py
-           Constraints as always: 0 <= alpha <= 20, a_sp * a_ps < 1, and a positive coexistence
-           point at every age in the group (checked at the group's youngest and oldest age,
-           where the K ratio is most extreme because K_p/K_s rises monotonically with age).
-
-Scores (scored samples = every sample after a trajectory's first):
-    R2 vs mean, R2_S, R2_P, R2_vs_eq (prediction = S*(age), P*(age) at each sample's age),
-    R2_persist (first value carried forward). "split, combined" pools pediatric and adult.
-
-Outputs (results/age_groups/linear_K/):
-    params.csv          one row per version x group x mode
-    r_refit.csv         r with K(age) vs the constant-K r
-    equilibrium_by_age.csv / .png   S*(age), P*(age) for each version vs observed means
-    params.json
-
-Usage (from the CF_Math folder):
-    python age_groups/fit_linear_K_age.py
+Run order (this file and refit_r_coinfected.py use each other's output):
+    1. python age_groups/fit_linear_K_age.py --r-source stretches
+    2. python age_groups/refit_r_coinfected.py
+    3. python age_groups/fit_linear_K_age.py
+Other usage:
     python age_groups/fit_linear_K_age.py --starts 16
 """
 
@@ -58,12 +35,18 @@ OUT_DIR = os.path.join(RESULTS, "age_groups", "linear_K")
 K_JSON_AGE = os.path.join(RESULTS, "carrying_capacity", "K_by_age.json")
 MODES = ("coinfected", "full")
 GROUPS = {"pediatric": (0, 18), "adult": (18, np.inf)}
-BOUNDS = [(0, 20), (0, 20)]
-EPS = 1e-6
-K_FLOOR = 1e-3
+BOUNDS = [(0, 20), (0, 20)]   # box bounds on (alpha_sp, alpha_ps)
+EPS = 1e-6                    # keeps the fitted alphas strictly inside the constraints
+K_FLOOR = 1e-3                # K is never allowed below this (avoids dividing by ~0 at extreme ages)
 
 
 class Kage:
+    """
+    Carrying capacities as straight lines in age, read from K_by_age.json:
+        K_s(age) = s0 + s1 age,   K_p(age) = p0 + p1 age
+    Ks(a) and Kp(a) accept a number or an array of ages.
+    """
+
     def __init__(self, path=K_JSON_AGE):
         lin = json.load(open(path))["linear"]
         self.s0, self.s1 = lin["K_s"]["b0"], lin["K_s"]["b1"]
@@ -78,6 +61,12 @@ class Kage:
 
 # ---------------- r ----------------
 def fit_r(df, K):
+    """
+    First (rejected) way of getting r: a logistic curve with one shared r per species, fitted to
+    the single-species stretches, each stretch using K at its own mean age. Kept for comparison;
+    with the default --r-source coinfected this r is printed but not used.
+    The search is a grid over log(r), refined with a bounded 1-D minimiser around the best point.
+    """
     out = []
     for sp, kf, name in (("PA", K.Kp, "r_p"), ("SA", K.Ks, "r_s")):
         st = [s for s in single_species_stretches(df, sp, 3) if np.ptp(s["t"]) > 0]
@@ -95,11 +84,18 @@ def fit_r(df, K):
 
 # ---------------- model ----------------
 def simulate(r_s, r_p, a_sp, a_ps, K, t, y0):
+    """
+    Integrate the age-dependent LV model from y0 = [S0, P0] at age t[0] and return S and P at every
+    age in t (array of shape (2, len(t))), or None if the solver fails.
+    K changes with age inside the right-hand side, so this is the non-autonomous model.
+    Repeated ages (several samples at one age) are integrated once and copied back.
+    """
     t_u, inv = np.unique(t, return_inverse=True)
     if len(t_u) == 1:
         return np.tile(np.array(y0, float)[:, None], len(t))
 
     def rhs(tt, y):
+        # Negative values are treated as 0 so tiny solver overshoots below 0 can't grow.
         S, P = max(y[0], 0), max(y[1], 0)
         ks, kp = K.Ks(tt), K.Kp(tt)
         return [r_s * S * (1 - (S + a_sp * P) / ks), r_p * P * (1 - (P + a_ps * S) / kp)]
@@ -111,12 +107,19 @@ def simulate(r_s, r_p, a_sp, a_ps, K, t, y0):
 
 
 def equilibrium(a, a_sp, a_ps, K):
+    """Coexistence point (S*, P*) at age(s) a, with K frozen at its value for that age."""
     ks, kp = K.Ks(a), K.Kp(a)
     den = 1 - a_sp * a_ps
     return (ks - a_sp * kp) / den, (kp - a_ps * ks) / den
 
 
 def loss(x, r, K, trajs):
+    """
+    Fitting objective: summed squared error between model and data over all trajectories.
+    x = (alpha_sp, alpha_ps), r = (r_s, r_p). Each patient's simulation starts at their first
+    observed (S, P), so only the later samples contribute error. A failed solve returns a large
+    penalty so the optimiser moves away from those parameters.
+    """
     tot = 0.0
     for t, S, P in trajs:
         y = simulate(r[0], r[1], x[0], x[1], K, t, [S[0], P[0]])
@@ -127,6 +130,12 @@ def loss(x, r, K, trajs):
 
 
 def limits(trajs, K):
+    """
+    Largest alphas that keep the coexistence point positive at every age in these trajectories.
+    S* > 0 needs alpha_sp < K_s/K_p and P* > 0 needs alpha_ps < K_p/K_s. Because K_p/K_s rises
+    steadily with age, the tightest limits are at the youngest and oldest ages.
+    Returns (alpha_sp limit, alpha_ps limit, (youngest age, oldest age)).
+    """
     ages = np.concatenate([t for t, _S, _P in trajs])
     lo, hi = ages.min(), ages.max()
     # a_sp * Kp/Ks < 1 tightest where Kp/Ks is largest; a_ps * Ks/Kp < 1 where Ks/Kp is largest
@@ -135,10 +144,17 @@ def limits(trajs, K):
 
 
 def fit_alpha(trajs, r, K, n_starts, seed):
+    """
+    Fit (alpha_sp, alpha_ps) with r and K(age) fixed, by constrained least squares (SLSQP).
+    Constraints: alpha_sp*alpha_ps < 1 (so E* is stable when it is positive) and each alpha below
+    its limit from limits(). Several starting points guard against local minima; the best
+    feasible result is kept. Returns (alpha_sp, alpha_ps, feasible).
+    """
     sp_max, ps_max, _ = limits(trajs, K)
     cons = [{"type": "ineq", "fun": lambda x: (1 - EPS) - x[0] * x[1]},
             {"type": "ineq", "fun": lambda x: (1 - EPS) * sp_max - x[0]},
             {"type": "ineq", "fun": lambda x: (1 - EPS) * ps_max - x[1]}]
+    # Starting points: one in the middle of the allowed region, the rest random but feasible.
     rng = np.random.default_rng(seed)
     starts = [[0.5 * min(sp_max, 1), 0.5 * min(ps_max, 1)]]
     while len(starts) < n_starts:
@@ -152,13 +168,18 @@ def fit_alpha(trajs, r, K, n_starts, seed):
             res = minimize(loss, x0, args=(r, K, trajs), method="SLSQP", bounds=BOUNDS, constraints=cons,
                            options={"maxiter": 100})
         ok = res.x[0] * res.x[1] < 1 and res.x[0] < sp_max and res.x[1] < ps_max
-        key = (not ok, res.fun)
+        key = (not ok, res.fun)          # prefer feasible results, then lower error
         if best is None or key < best[0]:
             best = (key, res)
     return float(best[1].x[0]), float(best[1].x[1]), not best[0][0]
 
 
 def scores(trajs, r, a, K):
+    """
+    Collect observed values and predictions for every sample after each trajectory's first:
+    model simulation (Sh, Ph), equilibrium at that age (Se, Pe), and the error of simply
+    carrying the first value forward ("persistence"). Used by r2().
+    """
     S_all, P_all, Sh, Ph, Se, Pe, carry = [], [], [], [], [], [], 0.0
     for t, S, P in trajs:
         y = simulate(r[0], r[1], a[0], a[1], K, t, [S[0], P[0]])
@@ -171,6 +192,14 @@ def scores(trajs, r, a, K):
 
 
 def r2(parts_list):
+    """
+    R^2-type scores, each = 1 - (model error) / (error of a simpler prediction):
+        R2          vs predicting the overall mean of S and P
+        R2_S, R2_P  the same for each species
+        R2_vs_eq    vs predicting S*(age), P*(age)
+        R2_persist  vs the persistence prediction (each patient's first value)
+    Positive means the model beats that simpler prediction.
+    """
     c = {k: np.concatenate([p[0][k] for p in parts_list]) for k in parts_list[0][0]}
     carry = sum(p[1] for p in parts_list)
     sst_S, sst_P = np.sum((c["S"] - c["S"].mean()) ** 2), np.sum((c["P"] - c["P"].mean()) ** 2)
@@ -184,6 +213,7 @@ def r2(parts_list):
 
 
 def main():
+    """Fit the alphas for the constant and split versions, score them and save params.json."""
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--starts", type=int, default=8)
     p.add_argument("--seed", type=int, default=0)
@@ -266,6 +296,7 @@ def main():
 
 
 def plot_eq(df, tab, K, path):
+    """Figure: S*(age), P*(age) for each version against the observed mean S and P by age bin."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt

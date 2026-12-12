@@ -1,27 +1,9 @@
 """
-Step 2 of the staged fit: growth rates r_s (SA) and r_p (PA).
+First attempt at r: logistic fit on single-species stretches. Not used for the final r
+(that comes from age_groups/refit_r_coinfected.py); fit_linear_K_age.py imports R_MIN, R_MAX
+and predict_logistic() from here.
 
-Uses single-species stretches only: runs of >= 3 consecutive samples from one patient
-where just one species is present (state == "PA" or "SA"). With the competitor at 0,
-Lotka-Volterra reduces to one-species logistic growth. Each species gets ONE r shared
-by all its stretches. Time is age in years, so r is per year.
-
-    logistic (primary):     dN/dt = r N (1 - N/K)   K fixed from step 1; each stretch
-                                                    starts from its first sample.
-                                                    This is what Lotka-Volterra gives, and
-                                                    its r is passed on to step 3.
-    exponential (reference): N(t) = N0_j * exp(r t)  log-linear, own fitted intercept per
-                                                    stretch, so it has one extra free
-                                                    parameter per stretch.
-
-Both are scored on squared error and log-squared error. Because the exponential gets
-a fitted intercept per stretch, its error isn't a like-for-like comparison.
-
-Outputs:
-    results/growth_rates/growth_rates.csv    one row per species x model
-    results/growth_rates/r_selected.json     the r_s, r_p used by step 3
-
-Usage (from the CF_Math folder; run carrying_capacity/find_K.py first):
+Usage (from the CF_Math folder):
     python growth_rates/fit_growth_rates.py
     python growth_rates/fit_growth_rates.py --select exponential
     python growth_rates/fit_growth_rates.py --loss log
@@ -63,17 +45,24 @@ def fit_exponential(stretches):
 
 
 def predict_exponential(r, s):
+    """Exponential curve with shared rate r through one stretch, using that stretch's best intercept."""
     a = np.log(s["N"]).mean() - r * s["t"].mean()     # this stretch's best intercept
     return np.exp(a + r * s["t"])
 
 
 # ---------------- Logistic (closed form solution, r fitted) ----------------
 def predict_logistic(r, K, s):
+    """
+    Exact solution of dN/dt = r N (1 - N/K) on one stretch, started from the stretch's first sample:
+        N(t) = K / (1 + ((K - N0)/N0) exp(-r (t - t0)))
+    s is a stretch dict with arrays "t" (age) and "N" (abundance).
+    """
     t, N0 = s["t"] - s["t"][0], s["N"][0]
     return K / (1 + ((K - N0) / N0) * np.exp(-r * t))
 
 
 def logistic_loss(r, K, stretches, loss):
+    """Total error of the logistic curves (one shared r) over all stretches."""
     return sum(residual_sum(s["N"], predict_logistic(r, K, s), loss, LOG_C) for s in stretches)
 
 
@@ -92,12 +81,14 @@ def fit_logistic(K, stretches, loss):
 
 # ---------------- Scoring ----------------
 def score(stretches, predict):
+    """Error of a prediction function over all stretches, on both the raw and the log scale."""
     sq = sum(residual_sum(s["N"], predict(s), "squared") for s in stretches)
     lg = sum(residual_sum(s["N"], predict(s), "log", LOG_C) for s in stretches)
     return sq, lg
 
 
 def main():
+    """Read K, collect single-species stretches, fit r for each species, print and save the results."""
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--select", choices=["logistic", "exponential"], default="logistic",

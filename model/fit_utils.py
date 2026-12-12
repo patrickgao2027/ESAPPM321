@@ -1,12 +1,7 @@
 """
-Shared helpers for the staged fits (K -> r -> alpha):
-    carrying_capacity/find_K.py
-    growth_rates/fit_growth_rates.py
-    alphas/fit_alphas_staged.py
-
-Data: processed/clean/pa_sa_fit.csv
-    P, S   relative abundance of Pseudomonas / Staphylococcus
-    state  "PA", "SA", "both" or "none" (a state flag always implies abundance > 0)
+Shared helpers: load the data table, pick out patient trajectories for fitting, file locations.
+CF_DATA sets the data table and CF_RESULTS the results folder
+(report: CF_DATA=processed/clean/pa_sa_fit_dupavg.csv, CF_RESULTS=results/dupavg).
 """
 
 import json
@@ -29,6 +24,7 @@ SUBJECT_KEY = ["dataset", "subject"]          # subject IDs can repeat across da
 
 # ---------------- Data ----------------
 def load_data(path=DATA_PATH):
+    """Read the data table, sorted by patient and then by age (later code relies on this order)."""
     df = pd.read_csv(path)
     return df.sort_values(SUBJECT_KEY + ["age_years"]).reset_index(drop=True)
 
@@ -40,6 +36,8 @@ def single_species_stretches(df, species, min_len=3):
     """
     col = "P" if species == "PA" else "S"
     stretches = []
+    # Walk through each patient's samples in age order; `start` marks where the current run began.
+    # The loop goes one past the end so a run that reaches the last sample is still closed off.
     for (ds, subj), g in df.groupby(SUBJECT_KEY, sort=False):
         is_target = (g["state"] == species).to_numpy()
         t_all = g["age_years"].to_numpy()
@@ -118,6 +116,7 @@ def residual_sum(data, model, loss="squared", c=1e-5):
 
 
 def coexistence_point(K_s, K_p, a_sp, a_ps):
+    """Coexistence fixed point (S*, P*) of the LV model; (nan, nan) if a_sp*a_ps = 1."""
     den = 1 - a_sp * a_ps
     if den == 0:
         return np.nan, np.nan
@@ -126,12 +125,14 @@ def coexistence_point(K_s, K_p, a_sp, a_ps):
 
 # ---------------- Passing parameters between stages ----------------
 def write_json(path, obj):
+    """Save fitted values so the next stage can read them (creates the folder if needed)."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
         json.dump(obj, f, indent=2)
 
 
 def read_json(path, what):
+    """Load an earlier stage's output; stop with a clear message if that stage hasn't been run."""
     if not os.path.exists(path):
         raise SystemExit(f"Missing {path}\nRun the {what} step first (or pass the values on the command line).")
     with open(path) as f:

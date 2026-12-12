@@ -1,0 +1,46 @@
+=================================================================
+FIXED POINT ANALYSIS: claude_K_alpha_all_full
+K_s = 0.17858649405236837  |  alpha_sp = 0.2657248959875159  |  alpha_ps = 3.0092726924616464
+r_s = 9.104329823312039  |  r_p = 4.917859086110091
+alpha_sp * alpha_ps = 0.7996  (> 1 => coexistence unstable)
+=================================================================
+
+=================================================================
+Kp/Ks = 3.45688   (K_s=0.17858649405236837, K_p=0.6173519955881656)
+  alpha_sp*K_p/K_s = 0.9186   alpha_ps*K_s/K_p = 0.8705   (both < 1 => positive coexistence point)
+=================================================================
+
+FIXED POINTS
+-------------------------------------------------------
+  Name                   S*          P*  Feasible
+  -------------- ----------  ----------  --------
+  Extinction         0.0000      0.0000  yes
+  SA-only            0.1786      0.0000  yes
+  PA-only            0.0000      0.6174  yes
+  Coexistence        0.0726      0.3990  yes
+
+STABILITY ANALYSIS
+-------------------------------------------------------
+
+  Extinction
+    Feasible:    yes
+    Eigenvalues: [9.10433  4.917859]
+    Stability:   Unstable
+
+  SA-only
+    Feasible:    yes
+    Eigenvalues: [-9.10433   0.636779]
+    Stability:   Saddle
+
+  PA-only
+    Feasible:    yes
+    Eigenvalues: [-4.917859  0.741284]
+    Stability:   Saddle
+
+  Coexistence
+    Feasible:    yes
+    Eigenvalues: [-6.516349 -0.361539]
+    Stability:   Stable
+
+=================================================================
+Done.

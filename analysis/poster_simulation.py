@@ -1,18 +1,10 @@
 """
-Poster version of the option 2 simulation figure: two panels (start ages 0.1 and 15 by default),
-sized for a 48 x 36 in poster (12.5 x 9.5 in at 300 dpi, text 16-22 pt at that size).
-
-Each panel: 78 simulated patients (S0, P0 on a 12 x 12 grid between 0.01 and 0.95 with
-S0 + P0 <= 1) started at that age and run to 55 with K changing with age; the equilibrium S*(age),
-P*(age) dashed; the equilibrium crossover (S* = P*) and the simulated crossover marked; the time
-until every run is within 0.05 of the equilibrium shaded.
-
-Parameters: results/<RESULTS>/age_groups/linear_K/params.json (r from the co-infected refit).
+Simulation figure: 78 runs from the (S0, P0) grid at two start ages, with the moving equilibrium
+S*(age), P*(age) and the crossover marked. Output: <RESULTS>/poster_option2/fig4_poster_simulation.png
 
 Usage (from the CF_Math folder):
     CF_DATA=processed/clean/pa_sa_fit_dupavg.csv CF_RESULTS=results/dupavg python analysis/poster_simulation.py
     ... --start-ages 0.1 10 --width 19 --height 8
-Output: <RESULTS>/poster_option2/fig4_poster_simulation.png
 """
 
 import argparse
@@ -38,6 +30,7 @@ plt.rcParams.update({"text.color": INK, "axes.labelcolor": INK, "xtick.color": I
 
 
 def main():
+    """Simulate the grid of runs for each start age and draw one panel per start age."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--start-ages", type=float, nargs="+", default=[0.1, 15])
     ap.add_argument("--width", type=float, default=12.5)
@@ -47,6 +40,7 @@ def main():
 
     p = load_params(2, "full")
     grid = np.linspace(0.01, 0.95, args.n_grid)
+    # Equilibrium crossover: first age where P* - S* changes from <= 0 to > 0 (0.001-year grid).
     fine = np.linspace(0, 55, 55001)
     ef = equilibrium(fine, p)
     d = ef[:, 1] - ef[:, 0]

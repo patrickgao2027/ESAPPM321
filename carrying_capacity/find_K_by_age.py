@@ -1,25 +1,12 @@
 """
-Step 1 (age-dependent): carrying capacities K_s (SA) and K_p (PA) as a function of age.
-
-Data points: within each age class, each patient's PEAK abundance in single-species samples
-(PA-only samples for K_p, SA-only for K_s), placed at the age of that peak sample. The same
-points feed both versions:
-
-    discrete    K per age class = median of the patient peaks in that class
-                (default classes: infant < 1, child 1-18, adult >= 18)
-    linear      K(age) = b0 + b1 * age, fitted to the peaks by least squares
-                (--loss squared, closed form) or log least squares (--loss log)
-
-Outputs (results/carrying_capacity/):
-    K_by_age_points.csv      the patient peaks used
-    K_by_age_discrete.csv    K per class and species, with patient counts
-    K_by_age.json            discrete classes + linear coefficients, read by later steps
-    K_by_age.png             peaks vs age with both fits
+Step 1: carrying capacities as straight lines in age, K(age) = b0 + b1*age, fitted by least squares
+to each patient's peak abundance in single-species samples (one peak per patient per age class).
+Output: results/carrying_capacity/K_by_age.json (read by later steps) plus csv/png.
 
 Usage (from the CF_Math folder):
     python carrying_capacity/find_K_by_age.py
+    python carrying_capacity/find_K_by_age.py --edges 1 18 30      # the version used in the report
     python carrying_capacity/find_K_by_age.py --loss log
-    python carrying_capacity/find_K_by_age.py --edges 1 12 18      # infant / 1-12 / 12-18 / adult
 """
 
 import argparse
@@ -42,6 +29,10 @@ LOG_C = 1e-5
 
 
 def class_names(edges):
+    """
+    Readable labels for the age classes defined by `edges`, and the class boundaries.
+    edges [1, 18] gives bounds [0, 1, 18, inf] and names ["infant (<1)", "child (1-18)", "adult (18+)"].
+    """
     names = []
     bounds = [0.0] + list(edges) + [np.inf]
     for lo, hi in zip(bounds[:-1], bounds[1:]):
@@ -57,10 +48,13 @@ def class_names(edges):
 def patient_peaks(df, edges):
     """One row per (species, age class, patient): peak abundance and the age it occurred."""
     names, bounds = class_names(edges)
+    # Label each sample with its age class ([lo, hi) intervals).
     df = df.assign(age_class=pd.cut(df["age_years"], bounds, right=False, labels=names))
     rows = []
     for sp, (col, _k) in SPECIES.items():
+        # Single-species samples only: e.g. for PA, samples where PA is present and SA is not.
         sub = df[(df["state"] == sp) & (df[col] > 0)]
+        # One group per (age class, patient); keep the sample with the highest abundance.
         for (cls, *subj), g in sub.groupby(["age_class"] + SUBJECT_KEY, observed=True):
             i = g[col].idxmax()
             rows.append({"species": sp, "age_class": cls, "dataset": subj[0], "subject": subj[1],
@@ -73,7 +67,7 @@ def patient_peaks(df, edges):
 
 def fit_linear(age, peak, loss):
     """K(age) = b0 + b1*age. Squared: ordinary least squares. Log: least squares on log scale."""
-    b1, b0 = np.polyfit(age, peak, 1)
+    b1, b0 = np.polyfit(age, peak, 1)          # ordinary least-squares line (closed form)
     if loss == "squared":
         return float(b0), float(b1)
 
@@ -84,6 +78,8 @@ def fit_linear(age, peak, loss):
             return 1e10
         return np.sum((np.log(peak + LOG_C) - np.log(b[0] + b[1] * age + LOG_C)) ** 2)
 
+    # Log loss: start Nelder-Mead from the least-squares line, or from a flat line if that
+    # line goes negative somewhere in the data range (log of a negative K is undefined).
     start = [max(b0, peak.mean()), 0.0] if min(b0 + b1 * a_lo, b0 + b1 * a_hi) <= 0 else [b0, b1]
     res = minimize(obj, start, method="Nelder-Mead", options={"xatol": 1e-8, "fatol": 1e-10,
                                                               "maxiter": 5000})
@@ -91,6 +87,7 @@ def fit_linear(age, peak, loss):
 
 
 def plot(pts, disc, lin, bounds, path):
+    """Figure: patient peaks vs age for each species, with the class medians and the fitted line."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -131,6 +128,7 @@ def plot(pts, disc, lin, bounds, path):
 
 
 def main():
+    """Parse options, find the patient peaks, fit discrete and linear K, print and save them."""
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--edges", type=float, nargs="+", default=[1.0, 18.0],
@@ -146,7 +144,7 @@ def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     pts.to_csv(os.path.join(OUT_DIR, "K_by_age_points.csv"), index=False)
 
-    # ---- discrete ----
+    # ---- discrete: median patient peak in each age class (with quartiles for spread) ----
     rows = []
     for sp in SPECIES:
         for name, lo, hi in zip(names, bounds[:-1], bounds[1:]):
@@ -158,7 +156,7 @@ def main():
     disc = pd.DataFrame(rows)
     disc.to_csv(os.path.join(OUT_DIR, "K_by_age_discrete.csv"), index=False)
 
-    # ---- linear ----
+    # ---- linear: one straight line per species through all patient peaks ----
     lin = {}
     for sp in SPECIES:
         q = pts[pts.species == sp]
@@ -188,6 +186,7 @@ def main():
     print("\nNote: the discrete K is a median, the linear fit is a mean trend; "
           "they differ when the peaks are skewed.")
 
+    # Saved for the later steps (refit_r_coinfected.py, poster_option2.py, stability_by_age.py, ...).
     write_json(os.path.join(OUT_DIR, "K_by_age.json"), {
         "edges": sorted(args.edges),
         "discrete": [{"age_class": r.age_class, "age_lo": r.age_lo,

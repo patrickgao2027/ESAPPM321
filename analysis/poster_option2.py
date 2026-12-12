@@ -1,26 +1,11 @@
 """
-Everything needed to show option 2 on the poster (linear K(age), one constant alpha pair),
-collected in one folder. r and the alphas come from age_groups/refit_r_coinfected.py (fitted together
-on the co-infected trajectories, full mode, with K(age) fixed).
+Figures and tables for option 2: K lines, equilibrium vs age, PA share, dominance accuracy
+(balanced accuracy), Spearman trend per patient, and R^2 on co-infected trajectories.
+Output: <RESULTS>/poster_option2/ (figures fig1-fig8, dominance_metrics.csv, trend.csv, r2_option2.csv).
+Run fit_linear_K_age.py, refit_r_coinfected.py and simulate_trajectories.py first.
 
-Run on the averaged table:
+Usage:
     CF_DATA=processed/clean/pa_sa_fit_dupavg.csv CF_RESULTS=results/dupavg python analysis/poster_option2.py
-(run age_groups/fit_linear_K_age.py, age_groups/refit_r_coinfected.py, analysis/transition_explainer.py and
- analysis/simulate_trajectories.py --option 2 --r-source coinfected first; their figures are copied in)
-
-Output folder <RESULTS>/poster_option2/:
-  figures
-    fig1_age_overview.png          data by age (copied from results/data_overview)
-    fig2_K_by_age.png              K_s, K_p vs age with the linear fits
-    fig3_equilibrium_option2.png   S*(age), P*(age), K lines and observed means by age
-    fig4_simulation_timeseries.png / fig4b_simulation_first_year.png / fig4c_crossover_hist.png
-    fig5_pa_share_option2.png      PA share D = P/(S+P) vs age: data and model D*
-    fig6_dominance_confusion.png   model vs observed dominant species
-    fig7_transition_matrix.png     observed state transitions between consecutive samples, by age
-    fig8_trend_patients.png        one point per patient: age vs PA share
-  tables
-    params_option2.csv, dominance_metrics.csv, band_dominance.csv, r2_option2.csv,
-    trend.csv, transitions.csv
 """
 
 import json
@@ -38,7 +23,6 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from scipy import stats  # noqa: E402
-from sklearn.metrics import cohen_kappa_score  # noqa: E402
 
 from fit_utils import RESULTS, coinfected_trajectories, load_data  # noqa: E402
 from fit_linear_K_age import Kage, equilibrium  # noqa: E402
@@ -53,6 +37,7 @@ STATES = ["SA", "both", "PA", "none"]
 
 
 def style(ax):
+    """Shared plot styling (background, grid, no top/right axis lines)."""
     ax.set_facecolor(SURF)
     ax.spines[["top", "right"]].set_visible(False)
     ax.grid(color=GRID, lw=0.8)
@@ -60,6 +45,7 @@ def style(ax):
 
 
 def copy(src, name):
+    """Copy a figure or table made by another script into the output folder (warn if it is missing)."""
     if os.path.exists(src):
         shutil.copy(src, os.path.join(OUT, name))
     else:
@@ -67,23 +53,31 @@ def copy(src, name):
 
 
 def dominance(obs, pred):
+    """
+    Agreement between observed and predicted dominance labels (1 = PA-dominant, 0 = SA-dominant):
+    accuracy, hit rate for each class, and balanced accuracy (mean of the two hit rates).
+    """
     obs, pred = np.asarray(obs), np.asarray(pred)
     tpr = (pred[obs == 1] == 1).mean() if (obs == 1).any() else np.nan
     tnr = (pred[obs == 0] == 0).mean() if (obs == 0).any() else np.nan
     return {"n": len(obs), "pct_PA_dominant_obs": 100 * obs.mean(), "accuracy": (obs == pred).mean(),
-            "balanced_accuracy": np.nanmean([tpr, tnr]), "cohen_kappa": cohen_kappa_score(obs, pred),
+            "balanced_accuracy": np.nanmean([tpr, tnr]),
             "hit_rate_PA": tpr, "hit_rate_SA": tnr}
 
 
 def main():
+    """Load the fitted parameters, compute every table, draw figures 3, 5, 6 and 7, copy the rest."""
     os.makedirs(OUT, exist_ok=True)
     df = load_data()
-    df["pid"] = df.dataset + "|" + df.subject.astype(str)
+    df["pid"] = df.dataset + "|" + df.subject.astype(str)      # unique patient ID across studies
     K = Kage()
     q = json.load(open(os.path.join(RESULTS, "r_refit_coinfected", "params.json")))["full"]
     j = {"r_s": q["r_s"], "r_p": q["r_p"]}
     a_sp, a_ps = q["alpha_sp"], q["alpha_ps"]
+    # Coexistence point at age(s) a, clipped at 0 where it leaves the positive quadrant.
     eq = lambda a: tuple(np.maximum(v, 0) for v in equilibrium(np.asarray(a, float), a_sp, a_ps, K))
+    # K_s(a) = K_p(a) and (1 + a_ps) K_s(a) = (1 + a_sp) K_p(a) are both linear in a, so solve exactly.
+    # The second is S* = P*: subtracting the two formulas for S* and P* gives this condition.
     k_cross = (K.s0 - K.p0) / (K.p1 - K.s1)
     e_cross = ((1 + a_ps) * K.s0 - (1 + a_sp) * K.p0) / ((1 + a_sp) * K.p1 - (1 + a_ps) * K.s1)
     sim = os.path.join(RESULTS, "simulations", "option2_full_rrefit", "crossover_summary.csv")
@@ -102,7 +96,8 @@ def main():
         {"parameter": "simulated crossover (runs started at age 10 or younger)", "value": f"{sim_cross:.2f} y", "source": "analysis/simulate_trajectories.py --option 2 --r-source coinfected"},
     ]).to_csv(os.path.join(OUT, "params_option2.csv"), index=False)
 
-    # ---------- dominance ----------
+    # ---------- dominance: does the model pick the right dominant species? ----------
+    # Compared models: option 2; K(age) with no competition; always guessing the more common species.
     sets = {
         "all samples with PA or SA": df[df.state.isin(["PA", "SA", "both"]) & (df.S + df.P > 0.02)],
         "co-infected samples only": df[(df.state == "both") & (df.S + df.P > 0.02)],
@@ -132,7 +127,8 @@ def main():
     dom.to_csv(os.path.join(OUT, "dominance_metrics.csv"), index=False)
     pd.concat(band_rows).to_csv(os.path.join(OUT, "band_dominance.csv"), index=False)
 
-    # ---------- R^2 ----------
+    # ---------- R^2: predicting individual visits along each co-infected trajectory ----------
+    # Benchmarks: the overall mean, the mean of each age band, and persistence (first value carried forward).
     import fit_linear_K_age as flk
     r2rows = []
     for mode in ("coinfected", "full"):
@@ -150,7 +146,7 @@ def main():
     m = pd.DataFrame(r2rows)
     m.to_csv(os.path.join(OUT, "r2_option2.csv"), index=False)
 
-    # ---------- trend ----------
+    # ---------- trend: does a patient's PA share rise with age? (data only, no model) ----------
     tr = []
     for sname in ("all samples with PA or SA", "co-infected samples only"):
         d = sets[sname]
@@ -160,7 +156,7 @@ def main():
         tr.append({"sample_set": sname, "patients": len(pm), "samples": len(d), "spearman_rho": r, "p_value": pv})
     pd.DataFrame(tr).to_csv(os.path.join(OUT, "trend.csv"), index=False)
 
-    # ---------- transitions ----------
+    # ---------- transitions: state (SA / both / PA / none) now vs at the patient's next sample ----------
     trans = []
     for _k, g in df.groupby(["dataset", "subject"]):
         g = g.sort_values("age_years")
@@ -199,7 +195,7 @@ def main():
     plt.close(fig)
     pd.DataFrame(tt).to_csv(os.path.join(OUT, "transitions.csv"), index=False)
 
-    # ---------- fig 3: equilibrium ----------
+    # ---------- fig 3: S*(age) and P*(age) ----------
     ages = np.linspace(0.05, 55, 500)
     s2, p2 = eq(ages)
     fig, ax = plt.subplots(figsize=(9, 5.4), facecolor=SURF)
@@ -219,7 +215,7 @@ def main():
     fig.savefig(os.path.join(OUT, "fig3_equilibrium_option2.png"), dpi=150, facecolor=SURF)
     plt.close(fig)
 
-    # ---------- fig 5: PA share ----------
+    # ---------- fig 5: PA share vs age: patient means, band means, model D* and the no-competition line ----------
     d = sets["all samples with PA or SA"].copy()
     d["D"] = d.P / (d.S + d.P)
     pm = d.groupby("pid").agg(age=("age_years", "mean"), D=("D", "mean"), n=("D", "size"))
@@ -244,7 +240,7 @@ def main():
     fig.savefig(os.path.join(OUT, "fig5_pa_share_option2.png"), dpi=150, facecolor=SURF)
     plt.close(fig)
 
-    # ---------- copies ----------
+    # ---------- copies of figures made by other scripts ----------
     root_results = os.path.join(ROOT, "results")
     copy(os.path.join(root_results, "data_overview", "age_overview_v2.png"), "fig1_age_overview.png")
     copy(os.path.join(RESULTS, "carrying_capacity", "K_by_age.png"), "fig2_K_by_age.png")
@@ -271,8 +267,8 @@ def main():
                         color="white" if mm[i, k] > mm.sum() * 0.45 else INK)
         ax.set_xticks([0, 1], ["model says PA", "model says SA"])
         ax.set_yticks([0, 1], ["observed PA > SA", "observed SA > PA"])
-        ax.set_title(f"{name}\naccuracy {dm['accuracy']:.2f}, balanced {dm['balanced_accuracy']:.2f}, "
-                     f"κ = {dm['cohen_kappa']:.2f}", loc="left", fontweight="bold", fontsize=10)
+        ax.set_title(f"{name}\naccuracy {dm['accuracy']:.2f}, balanced accuracy {dm['balanced_accuracy']:.2f}",
+                     loc="left", fontweight="bold", fontsize=10)
     fig.tight_layout()
     fig.savefig(os.path.join(OUT, "fig6_dominance_confusion.png"), dpi=150, facecolor=SURF)
     plt.close(fig)

@@ -1,32 +1,12 @@
 """
-Simulate the fitted Lotka-Volterra model from many initial conditions and follow each
-trajectory through the years (time = age).
+Simulate the fitted model forward from a grid of initial conditions (12 x 12 grid with S0 + P0 <= 1,
+so 78 runs per start age, not patients) to age 55. Reports the crossover age where P overtakes S
+and stays ahead, and the time to reach equilibrium.
+Output: <RESULTS>/simulations/option<N>_<mode>/
 
-    dS/dt = r_s S (1 - (S + a_sp P) / K_s(age))
-    dP/dt = r_p P (1 - (P + a_ps S) / K_p(age))
-
-Options (parameters read from the fitted results, nothing refitted here):
-    1  constant staged      K_s, K_p constant (median single-species peak), one alpha pair
-    2  linear K, constant   K_s(age) = b0_s + b1_s*age, K_p(age) = b0_p + b1_p*age, one alpha pair
-    3  linear K, split      as 2, but alpha switches from the pediatric pair to the adult pair at 18
-
-Initial conditions: an n x n grid of (S0, P0) values between 0.01 and 0.95 (pairs with
-S0 + P0 <= 1), started at many ages. Each run goes to age 55. Also drawn: the equilibrium path
-S*(age), P*(age).
-
-Crossover: for each run, the age at which P overtakes S and stays ahead to age 55 (the last
-time the run switches from S > P to P > S). Runs that are PA-dominant from the start and never
-switch are counted separately. The equilibrium crossover (S* = P*) is reported for comparison.
-
-Outputs (<RESULTS>/simulations/option<N>_<mode>/):
-    timeseries.png     S(age) and P(age) for every run, one panel per start age, with S*, P*
-    crossovers.csv     crossover age per run;  crossover_hist.png  their distribution
-    first_year.png     the same, zoomed to the first year after each start (the fast transient)
-    phase_plane.png    every run in the S-P plane, coloured by age, with the moving equilibrium
-    trajectories.csv   all simulated points (run id, start age, S0, P0, age, S, P)
-
-Usage (from the CF_Math folder; averaged table):
-    CF_RESULTS=results/dupavg python analysis/simulate_trajectories.py --option 2
+The report's simulation (Section 4.3):
+    CF_RESULTS=results/dupavg python analysis/simulate_trajectories.py --option 2 --r-source coinfected
+Other usage:
     CF_RESULTS=results/dupavg python analysis/simulate_trajectories.py --option 1 --mode coinfected
     CF_RESULTS=results/dupavg python analysis/simulate_trajectories.py --option 2 --start-ages 0.1 10 30
 """
@@ -48,8 +28,8 @@ from scipy.integrate import solve_ivp  # noqa: E402
 
 from fit_utils import RESULTS  # noqa: E402
 
-END_AGE = 55.0
-K_FLOOR = 1e-3
+END_AGE = 55.0      # every run is integrated to this age (about the oldest age in the data)
+K_FLOOR = 1e-3      # lower limit on K, as in fit_linear_K_age.py
 C = {"S": "#eb6834", "P": "#2a78d6"}
 INK2, GRID, SURF = "#52514e", "#e6e5e0", "#fcfcfb"
 
@@ -93,6 +73,7 @@ def load_params(option, mode, r_source="stretches"):
 
 # ---------------- Model ----------------
 def rhs(age, y, p):
+    """Right-hand side of the age-dependent LV model; K and alpha are looked up at the current age."""
     S, P = max(y[0], 0.0), max(y[1], 0.0)
     a_sp, a_ps = p["alphas"](age)
     ks, kp = float(p["Ks"](age)), float(p["Kp"](age))
@@ -112,6 +93,10 @@ def equilibrium(ages, p):
 
 
 def equilibrium_crossover(p):
+    """
+    Ages where the equilibrium switches from SA-dominant to PA-dominant (P* - S* changes from
+    <= 0 to > 0), found on a fine grid (0.001-year steps) up to END_AGE.
+    """
     ages = np.linspace(0.01, END_AGE, 55001)
     eq = equilibrium(ages, p)
     d = eq[:, 1] - eq[:, 0]
@@ -131,6 +116,7 @@ def run_crossover(t, y):
 
 
 def simulate(p, start_age, S0, P0):
+    """Integrate one run from (S0, P0) at start_age to END_AGE with LSODA; returns (ages, [S, P])."""
     # dense output: fine steps in the first year (fast transient), coarser afterwards
     t_eval = np.unique(np.r_[start_age + np.geomspace(1e-3, 1, 300) - 1e-3,
                              np.arange(start_age + 1, END_AGE, 0.01), END_AGE])
@@ -143,13 +129,14 @@ def simulate(p, start_age, S0, P0):
 
 # ---------------- Plots ----------------
 def style(ax):
+    """Shared plot styling (background, grid, no top/right axis lines)."""
     ax.set_facecolor(SURF)
     ax.spines[["top", "right"]].set_visible(False)
     ax.grid(color=GRID, lw=0.8)
     ax.set_axisbelow(True)
 
 
-SETTLE_TOL = 0.05
+SETTLE_TOL = 0.05   # a run counts as "at equilibrium" once S and P both stay within 0.05 of S*, P*
 
 
 def settle_age(r, p):
@@ -163,6 +150,7 @@ def settle_age(r, p):
 
 
 def settling_table(runs, p):
+    """For each start age: median, 90th percentile and max years until the runs settle (settle_age)."""
     rows = []
     for a0 in sorted({r["start_age"] for r in runs}):
         yrs = np.array([settle_age(r, p) - a0 for r in runs if r["start_age"] == a0])
@@ -172,6 +160,11 @@ def settling_table(runs, p):
 
 
 def plot_time(runs, p, start_ages, path, zoom, settle=None):
+    """
+    Figure: S(age) and P(age) for every run, one panel per start age, with the equilibrium path
+    S*(age), P*(age) dashed and the S* = P* age marked. zoom=True shows only the first year
+    after the start; `settle` (from settling_table) adds the median settling time.
+    """
     n = len(start_ages)
     ncol = 2 if n == 4 else n
     nrow = int(np.ceil(n / ncol))
@@ -228,6 +221,7 @@ def plot_time(runs, p, start_ages, path, zoom, settle=None):
 
 
 def plot_phase(runs, p, path):
+    """Figure: every run in the (P, S) plane coloured by age, with the moving equilibrium path."""
     fig, ax = plt.subplots(figsize=(7, 6.4), facecolor=SURF)
     style(ax)
     norm = plt.Normalize(0, END_AGE)
@@ -256,6 +250,7 @@ def plot_phase(runs, p, path):
 
 
 def main():
+    """Load parameters, run the grid of simulations, then save settling times, crossovers and figures."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--option", type=int, choices=[1, 2, 3], default=2)
     ap.add_argument("--mode", choices=["full", "coinfected"], default="full")
@@ -271,6 +266,8 @@ def main():
     p = load_params(args.option, args.mode, args.r_source)
     print(p["label"])
     runs, rows = [], []
+    # Every start age gets the same grid of starting abundances (only pairs with S0 + P0 <= 1,
+    # since relative abundances can't add up to more than 1).
     grid = np.linspace(0.01, 0.95, args.n_grid)
     for a0 in args.start_ages:
         for S0 in grid:
@@ -295,7 +292,7 @@ def main():
     plot_time(runs, p, shown, os.path.join(out, "first_year.png"), zoom=True)
     plot_phase(runs, p, os.path.join(out, "phase_plane.png"))
 
-    # ---- crossovers ----
+    # ---- crossovers: when (if ever) each run becomes PA-dominant for good ----
     cx = []
     for i, r in enumerate(runs):
         age, kind = run_crossover(r["t"], r["y"])

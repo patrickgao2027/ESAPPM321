@@ -1,12 +1,6 @@
 """
-Step 1: get reads into the shape DADA2 expects and write processed/<ACC>/manifest.tsv + params.json.
-
-  stacked_pairs  split each SRA file into its two mate blocks, orient them by the forward primer,
-                 rename reads so mates share an ID, then trim linker + primers with cutadapt
-  trim_single    trim the 5' primer (and anything before it) with cutadapt, drop short reads;
-                 optional 3' adapter trim (cfg adapter) and R1-only use of a paired run (cfg read="R1")
-  trim_paired    standard _1/_2 files with primers at the 5' end of both mates: trim both with cutadapt
-  none           reads are ready; the manifest points at the raw files
+Step 1: trim primers with cutadapt so reads are ready for DADA2; writes processed/<ACC>/manifest.tsv
+and params.json. The read layout (stacked pairs, single, paired, or none) is set per dataset in config.py.
 
 Usage: python 01_prep_reads.py <ACC> [--threads N]
 """
@@ -17,15 +11,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config import DATA, OUT, DATASETS, run_files, excluded_runs  # noqa: E402
 
+# IUPAC degenerate-base codes used in primer sequences, as regular-expression character classes.
 DEG = {'M': '[AC]', 'R': '[AG]', 'Y': '[CT]', 'W': '[AT]', 'S': '[CG]', 'K': '[GT]', 'N': '.',
        'V': '[ACG]', 'H': '[ACT]', 'D': '[AGT]', 'B': '[CGT]'}
 
 
 def primer_regex(p):
+    """Turn a primer sequence with degenerate bases (e.g. "GTGYCAGC") into a regex that matches any variant."""
     return re.compile(''.join(DEG.get(c, c) for c in p))
 
 
 def read_fastq(path):
+    """Stream a gzipped FASTQ file, yielding (header, sequence, quality) for each read (4 lines per read)."""
     with gzip.open(path, "rt") as h:
         while True:
             hd = h.readline()
@@ -68,6 +65,7 @@ def split_stacked(src, dst_f, dst_r, fwd_primer, run):
 
 
 def cutadapt(args, log):
+    """Run the cutadapt primer-trimming tool with these arguments; save its report to `log`, stop on error."""
     r = subprocess.run(["cutadapt", *args], capture_output=True, text=True)
     if r.returncode:
         raise RuntimeError(f"cutadapt failed: {r.stderr[-800:]}")
@@ -75,6 +73,7 @@ def cutadapt(args, log):
 
 
 def runs_for(acc):
+    """The runs to process for a dataset (excluded_runs.txt entries, e.g. stool samples, are left out)."""
     skip = excluded_runs(acc)
     if skip:
         print(f"[{acc}] excluding {len(skip)} runs listed in excluded_runs.txt")
@@ -82,6 +81,7 @@ def runs_for(acc):
 
 
 def main():
+    """Prepare every run of one dataset with the method set in config.py, then write the DADA2 manifest."""
     ap = argparse.ArgumentParser()
     ap.add_argument("acc", choices=DATASETS)
     ap.add_argument("--threads", type=int, default=os.cpu_count() or 4)

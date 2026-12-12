@@ -1,4 +1,11 @@
 
+"""
+Competitive Lotka-Volterra model for SA (S) and PA (P):
+    dS/dt = r_s S (1 - (S + alpha_sp P) / K_s)
+    dP/dt = r_p P (1 - (P + alpha_ps S) / K_p)
+Equations, the four fixed points, and Jacobian stability. Imported by the other scripts.
+"""
+
 import numpy as np
 from sympy import (
     symbols, Matrix, simplify, matrix2numpy
@@ -10,6 +17,14 @@ from sympy import (
 
 def competition_model(t, y, r_s, r_p, K_s, K_p,
                       alpha_sp, alpha_ps):
+    """
+    Right-hand side of the LV competition ODEs, in the form solve_ivp expects.
+
+    t is unused (the system is autonomous); it is kept because solve_ivp passes it.
+    y = [S, P]. Returns [dS/dt, dP/dt].
+    Each species grows logistically towards its own K; the other species uses up part of that
+    capacity in proportion to its abundance, scaled by the competition coefficient alpha.
+    """
 
     S, P = y
 
@@ -31,6 +46,16 @@ def competition_model(t, y, r_s, r_p, K_s, K_p,
 # ==========================================
 
 def calculate_equilibria(K_s, K_p, alpha_sp, alpha_ps):
+    """
+    The four fixed points of the model (where dS/dt = dP/dt = 0), as a dict of (S, P) pairs.
+
+    Setting each equation to zero gives S = 0 or S + alpha_sp P = K_s, and P = 0 or
+    P + alpha_ps S = K_p. Combining these gives extinction, SA only, PA only, and the coexistence
+    point. The coexistence point solves the two linear equations together; it is
+    biologically meaningful only when both coordinates are >= 0 (callers check this).
+    It is None when 1 - alpha_sp*alpha_ps = 0 (the two lines are parallel).
+    The growth rates r do not affect where the fixed points are, only how fast they are reached.
+    """
 
     equilibria = {}
 
@@ -70,7 +95,20 @@ def calculate_equilibria(K_s, K_p, alpha_sp, alpha_ps):
 
 def calculate_stability(S, P, r_s, r_p, K_s, K_p,
                         alpha_sp, alpha_ps):
+    """
+    Linear stability of the fixed point (S, P).
 
+    Builds the Jacobian matrix J (partial derivatives of [dS/dt, dP/dt] with respect to [S, P])
+    at that point and returns (eigenvalues, label). A small disturbance changes like
+    exp(lambda t), so:
+        both real parts < 0  -> "Stable"   (disturbances die out)
+        both real parts > 0  -> "Unstable" (disturbances grow)
+        one of each sign     -> "Saddle"   (attracting in one direction, repelling in the other)
+        otherwise            -> a zero real part, where the linear test cannot decide
+    The 1e-10 tolerance keeps round-off near zero from deciding the label.
+    """
+
+    # Row 1: d(dS/dt)/dS, d(dS/dt)/dP.  Row 2: d(dP/dt)/dS, d(dP/dt)/dP.
     J = np.array([
         [
             r_s * (1 - (2*S + alpha_sp*P)/K_s),

@@ -1,23 +1,8 @@
 """
-Step 3: per-sample PA / SA relative abundance, joined to metadata, then one combined table.
-
-Per dataset  -> processed/<ACC>/pa_sa_by_sample.csv   (every run, all metadata columns kept)
-All datasets -> processed/pa_sa_combined.csv           (harmonized columns, one row per sample)
-
-Denominator (total_reads): bacterial ASVs only (no chloroplast / mitochondria / unclassified kingdom),
-within the expected amplicon length where config sets asv_len. raw_reads keeps the unfiltered count.
-Contaminants are removed using the negative controls where deposited (PRJEB36034, PRJNA1019921):
-decontam-style prevalence test plus an abundance rule; flagged ASVs are listed in contaminants.csv.
-
-Two levels are reported because short reads cannot always resolve species:
-  *_species_rel   ASVs whose exact-match species label is ONLY P. aeruginosa / ONLY the S. aureus
-                  complex (ambiguous multi-species labels are excluded)
-  *_genus_rel     all Pseudomonas / Staphylococcus ASVs
-Measured resolution (fraction of genus reads that are species-resolvable) differs by 16S region:
-  V1-V2 (PRJNA638906) resolves S. aureus well; V4 (PRJEB36034) and V3-V5 (PRJNA423040) resolve
-  neither species. So species columns are near zero in some datasets by design: use genus level
-  across datasets. In CF, genus Pseudomonas is predominantly P. aeruginosa; genus Staphylococcus
-  also includes coagulase-negative staph (notably S. epidermidis in nasal samples).
+Step 3: Pseudomonas and Staphylococcus relative abundance per sample, joined to the metadata.
+Abundance = genus reads / bacterial reads; contaminants found in negative controls are removed first.
+Genus level is used for the model because short reads often can't resolve species.
+Output: processed/<ACC>/pa_sa_by_sample.csv and processed/pa_sa_combined.csv (all datasets).
 
 Usage: python 03_pa_sa_tables.py [ACC ...]      (no args: every dataset with finished DADA2 output)
 """
@@ -109,6 +94,12 @@ def find_contaminants(long, neg, threshold=0.1):
 
 
 def abundance(acc):
+    """
+    Per-sample read counts and relative abundances for one dataset, from its DADA2 output.
+    Relative abundance = target reads / bacterial reads (after the filters below), computed at
+    species level (pa_species, sa_species) and genus level (pseudomonas_genus, staph_genus).
+    The model uses the genus columns. Returns one row per run.
+    """
     d = OUT / acc
     tax = pd.read_csv(d / "asv_taxonomy.csv", index_col="asv")
     long_f = d / "asv_counts_long.csv.gz"
@@ -148,6 +139,7 @@ def abundance(acc):
     #   PA group: aeruginosa only.   SA group: S. aureus complex (aureus + argenteus, schweitzeri,
     #   simiae: near-identical relatives that are rare in people). "phage" entries are ignored.
     def only(labels, allowed, required):
+        """True where a species label contains `required` and nothing outside `allowed`."""
         def ok(s):
             parts = {x for x in s.split("/") if x and x != "phage"}
             return bool(parts) and required in parts and parts <= allowed
@@ -169,6 +161,7 @@ def abundance(acc):
 
 
 def per_dataset(acc):
+    """Join one dataset's abundances to its metadata and read-tracking table; save pa_sa_by_sample.csv."""
     ab = abundance(acc)
     meta = pd.read_csv(DATA / acc / "metadata" / "merged.csv", low_memory=False)
     track = pd.read_csv(OUT / acc / "read_tracking.csv").rename(columns={"sample": "run_accession"})
@@ -187,6 +180,11 @@ COLS = ["dataset", "run_accession", "subject", "age_years", "day", "sample_type"
 
 
 def harmonize(acc, m):
+    """
+    Put one dataset into the common schema COLS. Each study stores subject, age, CF status and
+    controls differently, so each gets its own branch; sample-level age is built from the
+    enrolment age plus study day / visit date where a study only gives one age per patient.
+    """
     h = pd.DataFrame({"dataset": acc, "run_accession": m.run_accession,
                       "sample_type": DATASETS[acc]["sample_type"]})
     for c in ["total_reads", "pa_species_rel", "sa_species_rel", "pseudomonas_genus_rel", "staph_genus_rel"]:
@@ -274,6 +272,7 @@ def muhlebach():
 
 
 def main():
+    """Build the per-dataset tables, harmonize them, add the Muhlebach rows, and save pa_sa_combined.csv."""
     accs = sys.argv[1:] or [a for a in DATASETS if (OUT / a / ".dada2.done").exists()]
     for acc in accs:
         per_dataset(acc)

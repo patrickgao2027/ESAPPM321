@@ -27,6 +27,7 @@ plt.rcParams.update({"text.color": "#000000", "axes.labelcolor": "#000000", "xti
 
 
 def style(ax):
+    """Shared plot styling (background, grid, no top/right axis lines)."""
     ax.set_facecolor(SURF)
     ax.spines[["top", "right"]].set_visible(False)
     ax.grid(axis="y", color=GRID, lw=0.8)
@@ -34,6 +35,7 @@ def style(ax):
 
 
 def main():
+    """Count samples and patients per age band and the share of each infection state; draw the figure."""
     df = load_data()
     df["band"] = pd.cut(df.age_years, BANDS, right=False, labels=LABELS)
     df["pid"] = df.dataset + "|" + df.subject.astype(str)

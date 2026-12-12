@@ -1,14 +1,6 @@
 """
-Poster phase portraits for option 2 (linear K(age), constant alphas, r from the co-infected refit).
-
-K changes with age, so there is no single phase portrait. This draws the portrait with K frozen
-at a few ages (default 1, 19 and 40 years) side by side: flow field, the two nullclines, the
-coexistence point (stable node) and the S = P line, so the reader sees the equilibrium move from
-the SA side to the PA side as the patient ages. The path the equilibrium takes over 0-55 years is
-drawn faintly in every panel, and one simulated patient started at birth (S0 = P0 = 0.05) is
-overlaid up to each panel's age.
-
-Output: <RESULTS>/poster_option2/fig9_phase_portraits_by_age.png
+Phase portraits with K frozen at a few ages (default 1, 19, 40): flow field, nullclines and the
+coexistence point. Output: <RESULTS>/poster_option2/fig9_phase_portraits_by_age.png
 
 Usage (from the CF_Math folder):
     CF_DATA=processed/clean/pa_sa_fit_dupavg.csv CF_RESULTS=results/dupavg python analysis/poster_phase_portrait.py
@@ -38,6 +30,7 @@ INK, INK2, GRID, SURF = "#000000", "#1a1a1a", "#bdbdbd", "#ffffff"
 
 
 def main():
+    """Read the parameters, simulate one patient from birth, and draw one phase portrait per age."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ages", type=float, nargs="+", default=[1, 19.1, 40])
     args = ap.parse_args()
@@ -50,18 +43,21 @@ def main():
     Kp = lambda a: p0 + p1 * a
 
     def eq(a):
+        """Coexistence point (S*, P*) at age a."""
         d = 1 - a_sp * a_ps
         return (Ks(a) - a_sp * Kp(a)) / d, (Kp(a) - a_ps * Ks(a)) / d
 
     # one simulated patient from birth, K changing with age
     def rhs(t, y):
+        """Age-dependent LV right-hand side (K changes with t = age)."""
         S, P = max(y[0], 0), max(y[1], 0)
         return [r_s * S * (1 - (S + a_sp * P) / Ks(t)), r_p * P * (1 - (P + a_ps * S) / Kp(t))]
     sol = solve_ivp(rhs, (0.1, 55), [0.05, 0.05], t_eval=np.linspace(0.1, 55, 3000), method="LSODA", rtol=1e-7)
 
     ages_path = np.linspace(0, 55, 300)
     path = np.array([eq(a) for a in ages_path])
-    lim = 0.8
+    lim = 0.8                                  # axis limit for S and P
+    # 30 x 30 grid of (P, S) points where the flow field is evaluated.
     g = np.linspace(0.005, lim, 30)
     PP, SS = np.meshgrid(g, g)
 
@@ -69,6 +65,7 @@ def main():
     for ax, age in zip(axes, args.ages):
         ax.set_facecolor(SURF)
         ks, kp = Ks(age), Kp(age)
+        # Model right-hand side at every grid point, with K frozen at this age.
         dS = r_s * SS * (1 - (SS + a_sp * PP) / ks)
         dP = r_p * PP * (1 - (PP + a_ps * SS) / kp)
         speed = np.hypot(dS, dP)

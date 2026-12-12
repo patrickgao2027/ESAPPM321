@@ -1,0 +1,77 @@
+% ===== Generative AI disclosure: paste at the end of the report =====
+% Prompts are quoted verbatim from the Claude Code session logs (typos kept), lightly trimmed with [...].
+\section*{Disclosure of Generative AI Use}
+\addcontentsline{toc}{section}{Disclosure of Generative AI Use}
+
+\paragraph{Tool.} Claude Opus 5.5 (Anthropic), used through Claude Code, an AI coding assistant that can read,
+write and run code in the project folder. % TODO: add any other tool used, e.g. for the first pipeline scripts (Nov 18).
+
+\paragraph{What it was used for.}
+\begin{enumerate}
+  \item \textbf{Writing and debugging scripts.} Turning our parameter-fitting notebook into command-line programs,
+        setting up the constrained least-squares fits (SciPy SLSQP), the staged fitting scheme
+        ($K \rightarrow r \rightarrow \alpha$), the age-dependent carrying capacities, the simulation and stability
+        code, and the evaluation metrics. We chose the model, the constraints and the fitting strategy;
+        the AI wrote and explained the code, and we reviewed it section by section.
+  \item \textbf{Data pulls.} Searching public repositories (ENA/NCBI) for additional CF 16S rRNA datasets with patient
+        ages, especially ages 1--18, and writing the download script.
+  \item \textbf{Cleaning the bioinformatic data.} Writing the processing pipeline (primer trimming, DADA2 denoising,
+        SILVA taxonomy, relative-abundance tables), harmonizing metadata across studies, removing unusable samples,
+        and averaging same-timepoint duplicate samples.
+  \item \textbf{Other uses.} Documenting the code for this appendix, formatting LaTeX, checking which programs support
+        each result, and suggestions on figure layout and on wording of the results section.
+        % Keep or edit this item so it matches what you actually used. The guidelines ask for ALL uses.
+\end{enumerate}
+
+\paragraph{Prompts used} (representative; quoted from the session logs).
+
+\textit{Scripts and model fitting}
+\begin{itemize}
+  \item ``look at this i am trying to set up scipy optimize, help figure out the code''
+  \item ``r\_s $>$0, r\_p $>$0, Kp$>$ Ks since pseudomonas has greater carrying capacity than staph a, and same
+        constraints for alpha, give me a new code block for these constraints and optimization code''
+  \item ``take my parameters.ipynb take the optimization code from there and make a new python file so i can run it
+        from command line''
+  \item ``S* -$>$ Both 1 $<$ $\alpha_{sp}\alpha_{ps}$ and 1 $<$ $K_p\alpha_{sp}/K_s$ [...] yes this is a constraint
+        that matters can you add it as well'' (we then corrected the inequalities to $>$ in the next prompt)
+  \item ``Make 2 new folders, one for fitting growth rates R, and one for fitting alpha rates [...] For R fitting only
+        optimize R on when there is only PA or SA [...] Then we will find max carrying capacity by seeing the max amount
+        in one persons lungs, then using those 2 params we will find alpha from there only with people who are infected
+        with both as once. give me your plan first''
+  \item ``should we have a continuous parameter measure instead? we would need a function to describe it probably a
+        linear fit for K's [...] it would be the same least squares or log ls optimization as before''
+  \item ``how would i validate my model? [...] can you fit an R\textsuperscript{2} to this somehow?''
+  \item ``how about remove those same day duplicate samples and refit params? this was never about prediction, it was
+        about showing the transition from SA to PA dominance, is there a metric that you can show this with?''
+  \item ``We will do some code review starting with the find\_K.py [...] walk me through what you designed for the
+        python file first section by section''
+\end{itemize}
+
+\textit{Data pulls}
+\begin{itemize}
+  \item ``can you find more data in the 1-18 range?''
+  \item ``search again for more datasets before i run''
+  \item ``give me all the apa citaitons for my data sources''
+\end{itemize}
+
+\textit{Cleaning the bioinformatic data}
+\begin{itemize}
+  % TODO: add the prompts used to build the first pipeline (Nov 18); they are not in the Claude Code logs.
+  \item ``check i got everything and delete anything i dont need before i start running''
+  \item ``eveyrthing ran fine, can you redo all the fit alphas, fit all params, and fit sequentially for me and give
+        me results? put the results through fixed point analysis as well''
+  \item ``wghat is the difference between these three'' (about the three cleaned data tables)
+\end{itemize}
+
+\textit{Appendix and documentation}
+\begin{itemize}
+  \item ``Find the files i need to add to my report''
+  \item ``plase add documentation as well/ code explanations''
+  \item ``give me files in latex that i need''
+\end{itemize}
+
+\paragraph{How the output was checked.} We reviewed each fitting script with the AI section by section before running
+it, re-ran the fits ourselves, compared AI-reported numbers against the saved output files, and asked it to
+re-check its own work for errors (``can you check your work, make sure you didn't hallucinate anything'').
+Every number in the results section was reproduced by the programs in the appendix. Data citations were checked against
+the NCBI/PubMed records for each accession.

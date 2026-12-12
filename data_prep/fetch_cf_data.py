@@ -1,29 +1,13 @@
 """
-Fetch metadata + raw 16S FASTQs for the CF PA/SA project.
-
-Datasets (BioProject -> paper):
-  PRJNA638906   O'Connor 2021 PLOS ONE     pediatric BAL, ages 0-21, V1-V2, 133 runs, ~1.4 GB
-  PRJEB36034    Raghuvanshi 2020 mSystems  adult daily sputum + antibiotic log, V4, 751 runs, ~1.2 GB
-  PRJNA423040   Carmody 2018 PLOS ONE      sputum ages 6-54, longitudinal, V3-V5 (454), 631 runs, ~0.8 GB
-  PRJNA1019921  Steinberg 2024 Commun Med  infant nasal swabs, biweekly yr 1, V3-V4, 1570 runs, ~22 GB
-  PRJNA1080555  IMMProveCF                 throat swabs + sputum, ages 6-56, 83 patients, 338 runs, ~2.6 GB
-  PRJNA594304   Michigan sputum cohort     ages 6-57, 59 patients + reagent controls, 318 runs, ~2.5 GB
-  PRJNA1119982  OrkambiKIDS                throat swabs + sputum, ages 5-12, 8 children, 86 runs, ~0.5 GB
-
-Output layout (relative to --out, default = CF_Math/data, which .gitignore already excludes):
-  <PROJ>/metadata/runs.tsv            ENA run manifest (URLs, md5, read counts)
-  <PROJ>/metadata/sample_attrs.csv    per-sample attributes from ENA/NCBI BioSample
-  <PROJ>/metadata/supplement/...      tables pulled from the paper's supplement (where useful)
-  <PROJ>/metadata/merged.csv          one row per run: manifest + attributes (+ clinical join)
-  <PROJ>/raw/*.fastq.gz               reads, md5-verified
+Download run lists, sample metadata and raw 16S FASTQ files from ENA/NCBI for each CF dataset
+(PRJNA638906, PRJEB36034, PRJNA423040, PRJNA1019921, PRJNA1080555, PRJNA594304, PRJNA1119982),
+plus clinical tables from paper supplements. Files are md5-checked; finished files are skipped on re-run.
+Output: data/<PROJ>/metadata/ and data/<PROJ>/raw/.
 
 Usage:
-  python fetch_cf_data.py --metadata-only            # step 1: metadata for all 4 (minutes)
-  python fetch_cf_data.py --skip PRJNA1019921        # step 2: FASTQs for the 3 small ones
+  python fetch_cf_data.py --metadata-only            # step 1: metadata only
+  python fetch_cf_data.py --skip PRJNA1019921        # step 2: FASTQs for the smaller sets
   python fetch_cf_data.py --only PRJNA1019921        # step 3: the 22 GB infant set
-Re-running is safe: finished files are skipped after an md5 check, partial files restart.
-
-Needs: Python 3.9+, pandas, openpyxl  (pip install pandas openpyxl)
 """
 import argparse, csv, hashlib, io, time, zipfile
 import urllib.request, urllib.error
@@ -55,6 +39,7 @@ DATASETS = {
 
 # ---------------------------------------------------------------- HTTP helpers
 def get(url, tries=4, timeout=120):
+    """Download a URL and return its bytes, retrying with growing waits (3, 6, 12 s) on network errors."""
     for i in range(tries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "cf-pa-sa-fetch/1.0"})
@@ -70,6 +55,7 @@ def get(url, tries=4, timeout=120):
 
 # ---------------------------------------------------------------- parsers (pure, unit-tested)
 def parse_runs_tsv(text):
+    """Parse ENA's run report (one row per sequencing run); add lists of FASTQ URLs and their MD5 checksums."""
     rows = list(csv.DictReader(io.StringIO(text), delimiter="\t"))
     for r in rows:
         r["urls"] = ["https://" + u for u in r["fastq_ftp"].split(";") if u]
@@ -78,6 +64,7 @@ def parse_runs_tsv(text):
 
 
 def parse_ena_sample_xml(xml_bytes):
+    """Flatten one ENA sample XML record into a dict (accession, alias, title, and every depositor attribute)."""
     root = ET.fromstring(xml_bytes)
     out = {}
     for s in root.iter("SAMPLE"):
@@ -93,6 +80,7 @@ def parse_ena_sample_xml(xml_bytes):
 
 
 def parse_ncbi_biosamples(xml_bytes):
+    """Flatten an NCBI BioSample XML batch into a list of dicts, one per sample."""
     root = ET.fromstring(xml_bytes)
     out = []
     for b in root.iter("BioSample"):
@@ -114,6 +102,7 @@ def read_single_column_csv_sheet(xlsx_bytes):
 
 
 def md5sum(path, chunk=1 << 20):
+    """MD5 checksum of a file, read in 1 MB chunks; used to confirm each download is complete and intact."""
     h = hashlib.md5()
     with open(path, "rb") as f:
         for b in iter(lambda: f.read(chunk), b""):
@@ -123,6 +112,7 @@ def md5sum(path, chunk=1 << 20):
 
 # ---------------------------------------------------------------- metadata steps
 def fetch_runs(acc, mdir):
+    """Get the list of sequencing runs for a BioProject from ENA; save runs.tsv and return the parsed rows."""
     text = get(ENA_RUNS.format(acc=acc)).decode()
     (mdir / "runs.tsv").write_text(text, encoding="utf-8")
     rows = parse_runs_tsv(text)
@@ -132,6 +122,11 @@ def fetch_runs(acc, mdir):
 
 
 def fetch_attrs(acc, kind, rows, mdir):
+    """
+    Get the sample metadata (age, CF status, sample type, ...) for every sample in `rows`,
+    from ENA (kind = "ena", one request per sample, 8 in parallel) or NCBI BioSample (batches of 150).
+    Saves sample_attrs.csv and warns about any samples that could not be fetched.
+    """
     samples = sorted({r["sample_accession"] for r in rows})
     recs = []
     if kind == "ena":
@@ -161,6 +156,7 @@ def fetch_attrs(acc, kind, rows, mdir):
 
 
 def fetch_supplement(pmcid, sdir):
+    """Download a paper's supplementary files from Europe PMC as a zip (opened in memory)."""
     sdir.mkdir(parents=True, exist_ok=True)
     z = zipfile.ZipFile(io.BytesIO(get(EPMC_SUPP.format(pmcid=pmcid), timeout=600)))
     return z
@@ -191,6 +187,11 @@ def supp_PRJNA1019921(z, sdir):
 
 
 def merge(acc, rows, attrs, mdir, extra=None):
+    """
+    Join run list + sample metadata (+ the paper's supplement for PRJEB36034 / PRJNA1019921, which
+    holds the clinical information not deposited with the reads) into merged.csv, one row per run.
+    Stops with an error if a join would duplicate runs.
+    """
     runs = pd.DataFrame(rows).drop(columns=["urls", "md5s"])
     attrs = attrs.drop_duplicates("sample_accession")
     m = runs.merge(attrs, on="sample_accession", how="left", suffixes=("", "_attr"))
@@ -235,6 +236,10 @@ def merge(acc, rows, attrs, mdir, extra=None):
 
 # ---------------------------------------------------------------- FASTQ download
 def download_one(url, md5, dest):
+    """
+    Download one FASTQ to `dest` via a temporary .part file, check its MD5, then rename it.
+    Returns "skip" if a correct copy already exists, "ok" on success, or "FAIL <reason>" after 4 tries.
+    """
     if dest.exists() and md5sum(dest) == md5:
         return "skip"
     part = dest.with_suffix(dest.suffix + ".part")
@@ -258,6 +263,7 @@ def download_one(url, md5, dest):
 
 
 def download_fastqs(rows, rdir, workers):
+    """Download every FASTQ for these runs in parallel; failures are listed in FAILED.txt for a re-run."""
     rdir.mkdir(parents=True, exist_ok=True)
     jobs = [(u, m, rdir / u.rsplit("/", 1)[1]) for r in rows for u, m in zip(r["urls"], r["md5s"])]
     print(f"  {len(jobs)} files -> {rdir}")
@@ -279,6 +285,7 @@ def download_fastqs(rows, rdir, workers):
 
 # ---------------------------------------------------------------- main
 def main():
+    """For each BioProject: fetch run list and metadata, merge them, then (unless --metadata-only) the reads."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(Path(__file__).resolve().parent.parent / "data"))
     ap.add_argument("--only", nargs="*", help="BioProjects to process")

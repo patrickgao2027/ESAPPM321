@@ -1,0 +1,3866 @@
+\documentclass[12pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{url}
+\lstset{
+  basicstyle=\ttfamily\scriptsize,
+  keywordstyle=\color{blue!60!black}\bfseries,
+  commentstyle=\color{green!40!black},
+  stringstyle=\color{red!55!black},
+  numbers=left, numberstyle=\tiny\color{gray}, numbersep=6pt,
+  breaklines=true, breakatwhitespace=false,
+  postbreak=\mbox{\textcolor{gray}{$\hookrightarrow$}\space},
+  columns=fullflexible, keepspaces=true, showstringspaces=false,
+  frame=single, rulecolor=\color{gray!50},
+  tabsize=4, upquote=true,
+  escapeinside={(*@}{@*)},
+}
+\begin{document}
+\tableofcontents
+\clearpage
+% ===== Appendix: programs and data =====
+% Needs in the preamble: listings, xcolor, booktabs, url (see preamble.tex).
+\section*{Appendix}
+\addcontentsline{toc}{section}{Appendix}
+
+\subsection{How to reproduce the results}
+
+The programs are in two parts. Part 1 holds the model and the parameter fitting; Part 2 holds the supporting code for data processing and figures. Within each part they are listed in the order they run. Each one starts with a short header saying what it does, where its output goes, and how to run it; every function has a docstring. The Part 1 and figure programs are run from the project folder with two environment variables that select the data table and the results folder:
+
+\begin{lstlisting}[language=bash,numbers=none]
+export CF_DATA=processed/clean/pa_sa_fit_dupavg.csv
+export CF_RESULTS=results/dupavg
+\end{lstlisting}
+
+\texttt{fit\_linear\_K\_age.py} and \texttt{refit\_r\_coinfected.py} read each other's output, so they run as: \texttt{fit\_linear\_K\_age.py --r-source stretches}, then \texttt{refit\_r\_coinfected.py}, then \texttt{fit\_linear\_K\_age.py}. Software: Python 3 (NumPy, SciPy, pandas, scikit-learn, Matplotlib, SymPy), R with DADA2, and cutadapt.
+
+\subsection{Data}
+
+All results use \texttt{processed/clean/pa\_sa\_fit\_dupavg.csv}: 2,590 samples from 263 patients in six public 16S rRNA sequencing studies. The raw reads can be downloaded from the European Nucleotide Archive (\url{https://www.ebi.ac.uk/ena}) with the accessions in Table~\ref{tab:data-sources}; the programs in Section~\ref{sec:app-pipeline} turn them into this table. The full table is provided as a supplementary file.
+
+\begin{table}[h]
+\centering\small
+\caption{Data sources (after cleaning and averaging same-timepoint samples).}
+\label{tab:data-sources}
+\begin{tabular}{llrrl}
+\toprule
+Accession & Study & Samples & Patients & Ages (years) \\
+\midrule
+PRJNA1019921 & Steinberg et al. (2024) & 924 & 50 & 0.1--1.1 \\
+PRJNA1119982 & Knoll et al. (2026) & 55 & 8 & 4.9--13.6 \\
+PRJNA594304 & Caverly et al. (2021) & 249 & 54 & 6.0--54.6 \\
+PRJNA423040 & Carmody et al. (2018) & 623 & 110 & 6.0--53.8 \\
+PRJNA1080555 & Knoll et al. (2025) & 227 & 35 & 6.2--55.1 \\
+PRJEB36034 & Raghuvanshi et al. (2020) & 512 & 6 & 24.0--43.7 \\
+\midrule
+Total & & 2,590 & 263 & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering\small
+\caption{Columns of \texttt{pa\_sa\_fit\_dupavg.csv}.}
+\label{tab:data-columns}
+\begin{tabular}{p{0.38\textwidth}p{0.55\textwidth}}
+\toprule
+Column & Meaning \\
+\midrule
+\texttt{dataset} & BioProject accession of the study \\
+\texttt{subject\_id, subject} & patient ID (\texttt{subject\_id} is unique across studies) \\
+\texttt{run\_accession} & sequencing run accession (one per sample) \\
+\texttt{age\_years} & patient age at sampling, in years (the model's time variable $t$) \\
+\texttt{age\_bin} & age class used for summaries \\
+\texttt{day} & study day or days since the patient's first visit, where available \\
+\texttt{sample\_type} & sputum, throat swab or nasal swab \\
+\texttt{clinical\_state} & clinical status at sampling, where reported \\
+\texttt{total\_reads} & bacterial reads in the sample (the denominator of the abundances) \\
+\texttt{P, S} & relative abundance of \textit{Pseudomonas} and \textit{Staphylococcus} (0--1) \\
+\texttt{pa\_present, sa\_present} & abundance above 0.01 \\
+\texttt{state} & SA, PA, both or none \\
+\texttt{pa\_species\_rel, sa\_species\_rel} & species-level abundance (not used: short reads rarely resolve species) \\
+\texttt{n\_same\_timepoint} & number of samples averaged into this row \\
+\texttt{pa/sa\_culture\_cfu\_per\_ml, use\_for\_fit} & only used for the separate culture dataset (empty / True here) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering\small
+\caption{First two rows of each study in the data table (selected columns).}
+\label{tab:data-rows}
+\begin{tabular}{lllrrrrl}
+\toprule
+dataset & subject & age (y) & sample & reads & $P$ & $S$ & state \\
+\midrule
+PRJEB36034 & CF066 & 43.10 & sputum & 39,421 & 0.179 & 0.001 & PA \\
+PRJEB36034 & CF066 & 43.11 & sputum & 19,668 & 0.299 & 0.000 & PA \\
+PRJNA1019921 & 2000 & 0.17 & nasal & 13,703 & 0.001 & 0.001 & none \\
+PRJNA1019921 & 2000 & 0.21 & nasal & 35,061 & 0.001 & 0.156 & SA \\
+PRJNA1080555 & IMP11 & 51.25 & sputum & 14,643 & 0.000 & 0.000 & none \\
+PRJNA1080555 & IMP11 & 51.52 & throat & 9,449 & 0.000 & 0.001 & none \\
+PRJNA1119982 & BL & 9.63 & throat & 33,154 & 0.000 & 0.000 & none \\
+PRJNA1119982 & BL & 9.87 & throat & 9,949 & 0.000 & 0.003 & none \\
+PRJNA423040 & 108 & 20.26 & sputum & 4,198 & 0.000 & 0.000 & none \\
+PRJNA423040 & 108 & 22.18 & sputum & 3,189 & 0.000 & 0.000 & none \\
+PRJNA594304 & 1034 & 36.73 & sputum & 4,897 & 0.057 & 0.073 & both \\
+PRJNA594304 & 1037 & 29.73 & sputum & 12,496 & 0.527 & 0.001 & PA \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\clearpage
+\subsection*{Part 1: Model and parameter fitting}
+\addcontentsline{toc}{subsection}{Part 1: Model and parameter fitting}
+The model equations, the parameter fits, and the analysis of the fitted model. Every parameter value and every table in the results section comes from these programs.
+
+\subsection{Programs: Model and shared helpers}
+\label{sec:app-model}
+
+\subsubsection*{\texttt{model/baseline\_model.py}}
+\addcontentsline{toc}{subsubsection}{\texttt{model/baseline\_model.py}}
+The competitive Lotka--Volterra equations, their four fixed points, and the Jacobian eigenvalues used to classify each fixed point. Every later program uses these functions.
+
+\begin{lstlisting}[language=Python]
+
+"""
+Competitive Lotka-Volterra model for SA (S) and PA (P):
+    dS/dt = r_s S (1 - (S + alpha_sp P) / K_s)
+    dP/dt = r_p P (1 - (P + alpha_ps S) / K_p)
+Equations, the four fixed points, and Jacobian stability. Imported by the other scripts.
+"""
+
+import numpy as np
+from sympy import (
+    symbols, Matrix, simplify, matrix2numpy
+)
+
+# ==========================================
+# 1. COMPETITIVE LOTKA-VOLTERRA MODEL
+# ==========================================
+
+def competition_model(t, y, r_s, r_p, K_s, K_p,
+                      alpha_sp, alpha_ps):
+    """
+    Right-hand side of the LV competition ODEs, in the form solve_ivp expects.
+
+    t is unused (the system is autonomous); it is kept because solve_ivp passes it.
+    y = [S, P]. Returns [dS/dt, dP/dt].
+    Each species grows logistically towards its own K; the other species uses up part of that
+    capacity in proportion to its abundance, scaled by the competition coefficient alpha.
+    """
+
+    S, P = y
+
+    # Staphylococcus growth
+    dS_dt = r_s * S * (
+        1 - (S + alpha_sp * P) / K_s
+    )
+
+    # Pseudomonas growth
+    dP_dt = r_p * P * (
+        1 - (P + alpha_ps * S) / K_p
+    )
+
+    return [dS_dt, dP_dt]
+
+
+# ==========================================
+# 2. CALCULATE EQUILIBRIA
+# ==========================================
+
+def calculate_equilibria(K_s, K_p, alpha_sp, alpha_ps):
+    """
+    The four fixed points of the model (where dS/dt = dP/dt = 0), as a dict of (S, P) pairs.
+
+    Setting each equation to zero gives S = 0 or S + alpha_sp P = K_s, and P = 0 or
+    P + alpha_ps S = K_p. Combining these gives extinction, SA only, PA only, and the coexistence
+    point. The coexistence point solves the two linear equations together; it is
+    biologically meaningful only when both coordinates are >= 0 (callers check this).
+    It is None when 1 - alpha_sp*alpha_ps = 0 (the two lines are parallel).
+    The growth rates r do not affect where the fixed points are, only how fast they are reached.
+    """
+
+    equilibria = {}
+
+    # Equilibrium 1: Extinction
+    equilibria["Extinction"] = (0, 0)
+
+    # Equilibrium 2: SA-only
+    equilibria["SA-only"] = (K_s, 0)
+
+    # Equilibrium 3: PA-only
+    equilibria["PA-only"] = (0, K_p)
+
+    # Equilibrium 4: Coexistence
+    denominator = 1 - alpha_sp * alpha_ps
+
+    if np.isclose(denominator, 0):
+
+        equilibria["Coexistence"] = None
+
+    else:
+
+        S_star = (
+            K_s - alpha_sp * K_p
+        ) / denominator
+
+        P_star = (
+            K_p - alpha_ps * K_s
+        ) / denominator
+        equilibria["Coexistence"] = (S_star, P_star)
+
+    return equilibria
+
+
+# ==========================================
+# 3. CALCULATE EQUILIBRIUM STABILITY
+# ==========================================
+
+def calculate_stability(S, P, r_s, r_p, K_s, K_p,
+                        alpha_sp, alpha_ps):
+    """
+    Linear stability of the fixed point (S, P).
+
+    Builds the Jacobian matrix J (partial derivatives of [dS/dt, dP/dt] with respect to [S, P])
+    at that point and returns (eigenvalues, label). A small disturbance changes like
+    exp(lambda t), so:
+        both real parts < 0  -> "Stable"   (disturbances die out)
+        both real parts > 0  -> "Unstable" (disturbances grow)
+        one of each sign     -> "Saddle"   (attracting in one direction, repelling in the other)
+        otherwise            -> a zero real part, where the linear test cannot decide
+    The 1e-10 tolerance keeps round-off near zero from deciding the label.
+    """
+
+    # Row 1: d(dS/dt)/dS, d(dS/dt)/dP.  Row 2: d(dP/dt)/dS, d(dP/dt)/dP.
+    J = np.array([
+        [
+            r_s * (1 - (2*S + alpha_sp*P)/K_s),
+            -r_s * alpha_sp * S / K_s
+        ],
+        [
+            -r_p * alpha_ps * P / K_p,
+            r_p * (1 - (2*P + alpha_ps*S)/K_p)
+        ]
+    ])
+
+    eigenvalues = np.linalg.eigvals(J)
+
+    real_parts = np.real(eigenvalues)
+
+    if np.all(real_parts < -1e-10):
+        stability = "Stable"
+
+    elif np.all(real_parts > 1e-10):
+        stability = "Unstable"
+
+    elif (
+        np.any(real_parts > 1e-10)
+        and np.any(real_parts < -1e-10)
+    ):
+        stability = "Saddle"
+
+    else:
+        stability = "Inconclusive / Non-hyperbolic"
+
+    return eigenvalues, stability
+
+# ==========================================
+# 4. SYMBOLIC FIXED-POINT ANALYSIS
+# ==========================================
+
+def symbolic_fixed_point_analysis(params):
+    """
+    Compute eigenvalues, trace, determinant, and
+    stability classification for all four fixed points
+    using the symbolic Jacobian.
+
+    params: dict with keys r_s, r_p, K_s, K_p,
+            alpha_sp, alpha_ps (all numeric)
+    """
+
+    r_s, r_p, K_s, K_p, alpha_sp, alpha_ps = symbols(
+        'r_s r_p K_s K_p alpha_sp alpha_ps', positive=True
+    )
+
+    S, P = symbols('S P')
+
+    sym_params = {
+        r_s:      params["r_s"],
+        r_p:      params["r_p"],
+        K_s:      params["K_s"],
+        K_p:      params["K_p"],
+        alpha_sp: params["alpha_sp"],
+        alpha_ps: params["alpha_ps"],
+    }
+
+    # Symbolic Jacobian
+    J11 = r_s - (r_s / K_s) * (2*S + alpha_sp*P)
+    J12 = -r_s * alpha_sp * S / K_s
+    J21 = -r_p * alpha_ps * P / K_p
+    J22 = r_p - (r_p / K_p) * (2*P + alpha_ps*S)
+
+    J = Matrix([[J11, J12], [J21, J22]])
+
+    # Coexistence fixed point (symbolic)
+    S_star = (K_s - alpha_sp*K_p) / (1 - alpha_sp*alpha_ps)
+    P_star = (K_p - alpha_ps*K_s) / (1 - alpha_sp*alpha_ps)
+
+    fixed_points = {
+        "(0, 0)":   {S: 0,      P: 0},
+        "(K_s, 0)": {S: K_s,    P: 0},
+        "(0, K_p)": {S: 0,      P: K_p},
+        "(S*, P*)": {S: S_star,  P: P_star},
+    }
+
+    print("\nSYMBOLIC FIXED-POINT ANALYSIS")
+
+    for name, point in fixed_points.items():
+
+        print(f"\n--- Fixed point {name} ---")
+
+        # Substitute fixed point then numerical params
+        J_eval = J.subs(point).subs(sym_params)
+        J_num = matrix2numpy(J_eval, dtype=float)
+
+        eigenvalues = np.linalg.eigvals(J_num)
+        print("Eigenvalues:", eigenvalues)
+
+        det = eigenvalues[0] * eigenvalues[1]
+        print("Determinant:", det)
+
+        tr = eigenvalues[0] + eigenvalues[1]
+        print("Trace:      ", tr)
+
+        discriminant = tr**2 - 4*det
+        print("Discriminant:", discriminant)
+
+        if det < 0:
+            stability = "Saddle"
+        elif det > 0:
+            if discriminant < 0:
+                stability = (
+                    "Stable Spiral" if tr < 0
+                    else "Unstable Spiral"
+                )
+            elif discriminant > 0:
+                stability = (
+                    "Stable Node" if tr < 0
+                    else "Unstable Node"
+                )
+            elif discriminant == 0:
+                stability = "Degenerate Node"
+            elif tr == 0:
+                stability = "Center"
+            else:
+                stability = "Non-isolated fixed points"
+        else:
+            stability = "Inconclusive"
+
+        print("Stability:  ", stability)
+
+    print("\nSYMBOLIC JACOBIAN ANALYSIS (simplified)")
+
+    for name, point in fixed_points.items():
+
+        print(f"\nFixed point: {name}")
+
+        J_sym = simplify(J.subs(point))
+        print("Jacobian:")
+        print(J_sym)
+
+        eigenvalues_sym = J_sym.eigenvals()
+        for eigenvalue, multiplicity in eigenvalues_sym.items():
+            print(
+                f"Eigenvalue: {eigenvalue}  "
+                f"Multiplicity: {multiplicity}"
+            )
+
+        trace = simplify(J_sym.trace())
+        determinant = simplify(J_sym.det())
+        print("Trace:      ", trace)
+        print("Determinant:", determinant)
+\end{lstlisting}
+
+\subsubsection*{\texttt{model/fit\_utils.py}}
+\addcontentsline{toc}{subsubsection}{\texttt{model/fit\_utils.py}}
+Loads the data table, extracts the patient trajectories used for fitting, and sets the data and results locations.
+
+\begin{lstlisting}[language=Python]
+"""
+Shared helpers: load the data table, pick out patient trajectories for fitting, file locations.
+CF_DATA sets the data table and CF_RESULTS the results folder
+(report: CF_DATA=processed/clean/pa_sa_fit_dupavg.csv, CF_RESULTS=results/dupavg).
+"""
+
+import json
+import os
+
+import numpy as np
+import pandas as pd
+from scipy.integrate import solve_ivp
+
+from baseline_model import competition_model
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # CF_Math/
+ORIGINAL_DATA_PATH = os.path.join(ROOT, "processed", "clean", "pa_sa_fit.csv")
+# Optional overrides, e.g. to rerun the whole chain on another table into its own results tree:
+#   CF_DATA=processed/clean/pa_sa_fit_dupavg.csv CF_RESULTS=results/dupavg python ...
+DATA_PATH = os.path.abspath(os.path.join(ROOT, os.environ["CF_DATA"])) if os.environ.get("CF_DATA") else ORIGINAL_DATA_PATH
+RESULTS = os.path.abspath(os.path.join(ROOT, os.environ["CF_RESULTS"])) if os.environ.get("CF_RESULTS") else os.path.join(ROOT, "results")
+SUBJECT_KEY = ["dataset", "subject"]          # subject IDs can repeat across datasets
+
+
+# ---------------- Data ----------------
+def load_data(path=DATA_PATH):
+    """Read the data table, sorted by patient and then by age (later code relies on this order)."""
+    df = pd.read_csv(path)
+    return df.sort_values(SUBJECT_KEY + ["age_years"]).reset_index(drop=True)
+
+
+def single_species_stretches(df, species, min_len=3):
+    """
+    Runs of consecutive samples from one patient where only `species` is present
+    (state == "PA" or "SA"). Returns a list of dicts: dataset, subject, t, N.
+    """
+    col = "P" if species == "PA" else "S"
+    stretches = []
+    # Walk through each patient's samples in age order; `start` marks where the current run began.
+    # The loop goes one past the end so a run that reaches the last sample is still closed off.
+    for (ds, subj), g in df.groupby(SUBJECT_KEY, sort=False):
+        is_target = (g["state"] == species).to_numpy()
+        t_all = g["age_years"].to_numpy()
+        n_all = g[col].to_numpy()
+        start = None
+        for i in range(len(g) + 1):
+            inside = i < len(g) and is_target[i]
+            if inside and start is None:
+                start = i
+            elif not inside and start is not None:
+                if i - start >= min_len:
+                    stretches.append({"dataset": ds, "subject": subj,
+                                      "t": t_all[start:i], "N": n_all[start:i]})
+                start = None
+    return stretches
+
+
+def coinfected_trajectories(df, mode, min_samples=3):
+    """
+    Patients infected with both species at least once (some state == "both").
+
+    mode = "coinfected": only the state == "both" samples; patients need >= min_samples of them.
+    mode = "full":       every sample from the first "both" sample onward (later single-species
+                         samples included); patients need >= min_samples from that point.
+    Samples before the first co-infection are dropped: in Lotka-Volterra a species at 0 stays at 0,
+    so the model can't start before both are present.
+
+    Returns a list of (t, S, P) arrays.
+    """
+    trajs = []
+    for (_ds, _subj), g in df.groupby(SUBJECT_KEY, sort=False):
+        both = (g["state"] == "both").to_numpy()
+        if not both.any():
+            continue
+        if mode == "coinfected":
+            g = g[both]
+        elif mode == "full":
+            g = g.iloc[int(np.argmax(both)):]
+        else:
+            raise ValueError(f"unknown mode {mode!r}")
+        if len(g) < min_samples:
+            continue
+        trajs.append((g["age_years"].to_numpy(), g["S"].to_numpy(), g["P"].to_numpy()))
+    return trajs
+
+
+# ---------------- Model ----------------
+def _rhs(t, y, r_s, r_p, K_s, K_p, a_sp, a_ps):
+    """Treat negative populations as 0 so the solver can't blow up."""
+    return competition_model(t, np.maximum(y, 0), r_s, r_p, K_s, K_p, a_sp, a_ps)
+
+
+def simulate_lv(theta, t, y0):
+    """
+    theta = (r_s, r_p, K_s, K_p, alpha_sp, alpha_ps); y0 = [S0, P0].
+    Returns array (2, len(t)) with rows [S, P] at the times t, or None if the solver failed.
+    """
+    t_u, inv = np.unique(t, return_inverse=True)      # handle repeated timepoints
+    if len(t_u) == 1:
+        return np.tile(np.array(y0, dtype=float)[:, None], len(t))
+    sol = solve_ivp(_rhs, (t_u[0], t_u[-1]), y0, t_eval=t_u, args=tuple(theta),
+                    method="LSODA")
+    if not sol.success or sol.y.shape[1] != len(t_u) or not np.all(np.isfinite(sol.y)):
+        return None
+    return sol.y[:, inv]
+
+
+def residual_sum(data, model, loss="squared", c=1e-5):
+    """Sum of squared residuals, on the original or log scale (model clipped at 0 for log)."""
+    data = np.asarray(data, dtype=float)
+    model = np.asarray(model, dtype=float)
+    if loss == "log":
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.sum((np.log(data + c) - np.log(np.maximum(model, 0) + c)) ** 2)
+    return np.sum((data - model) ** 2)
+
+
+def coexistence_point(K_s, K_p, a_sp, a_ps):
+    """Coexistence fixed point (S*, P*) of the LV model; (nan, nan) if a_sp*a_ps = 1."""
+    den = 1 - a_sp * a_ps
+    if den == 0:
+        return np.nan, np.nan
+    return (K_s - a_sp * K_p) / den, (K_p - a_ps * K_s) / den
+
+
+# ---------------- Passing parameters between stages ----------------
+def write_json(path, obj):
+    """Save fitted values so the next stage can read them (creates the folder if needed)."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(obj, f, indent=2)
+
+
+def read_json(path, what):
+    """Load an earlier stage's output; stop with a clear message if that stage hasn't been run."""
+    if not os.path.exists(path):
+        raise SystemExit(f"Missing {path}\nRun the {what} step first (or pass the values on the command line).")
+    with open(path) as f:
+        return json.load(f)
+
+
+K_JSON = os.path.join(RESULTS, "carrying_capacity", "K_selected.json")
+R_JSON = os.path.join(RESULTS, "growth_rates", "r_selected.json")
+\end{lstlisting}
+
+\subsubsection*{\texttt{growth\_rates/fit\_growth\_rates.py}}
+\addcontentsline{toc}{subsubsection}{\texttt{growth\_rates/fit\_growth\_rates.py}}
+Included because \texttt{fit\_linear\_K\_age.py} imports its search bounds for $r$ and its logistic-curve formula. Its own stretch-based estimate of $r$ was not used (see its header).
+
+\begin{lstlisting}[language=Python]
+"""
+First attempt at r: logistic fit on single-species stretches. Not used for the final r
+(that comes from age_groups/refit_r_coinfected.py); fit_linear_K_age.py imports R_MIN, R_MAX
+and predict_logistic() from here.
+
+Usage (from the CF_Math folder):
+    python growth_rates/fit_growth_rates.py
+    python growth_rates/fit_growth_rates.py --select exponential
+    python growth_rates/fit_growth_rates.py --loss log
+"""
+
+import argparse
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # CF_Math/
+sys.path.insert(0, os.path.join(ROOT, "model"))
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+from scipy.optimize import minimize_scalar  # noqa: E402
+
+from fit_utils import (DATA_PATH, K_JSON, R_JSON, RESULTS, load_data,  # noqa: E402
+                       read_json, residual_sum, single_species_stretches, write_json)
+
+OUT_DIR = os.path.join(RESULTS, "growth_rates")
+R_MIN, R_MAX = 1e-6, 50.0
+LOG_C = 1e-5          # pseudocount for the log-scale score (data in stretches are all > 0)
+
+
+# ---------------- Exponential (closed form) ----------------
+def fit_exponential(stretches):
+    """Shared slope r of log N vs t with a separate intercept per stretch (fixed effects)."""
+    num = den = 0.0
+    per_stretch = []
+    for s in stretches:
+        tc = s["t"] - s["t"].mean()
+        yc = np.log(s["N"]) - np.log(s["N"]).mean()
+        sxx = np.sum(tc ** 2)
+        num += np.sum(tc * yc)
+        den += sxx
+        per_stretch.append(np.sum(tc * yc) / sxx)
+    r = num / den
+    return r, np.array(per_stretch)
+
+
+def predict_exponential(r, s):
+    """Exponential curve with shared rate r through one stretch, using that stretch's best intercept."""
+    a = np.log(s["N"]).mean() - r * s["t"].mean()     # this stretch's best intercept
+    return np.exp(a + r * s["t"])
+
+
+# ---------------- Logistic (closed form solution, r fitted) ----------------
+def predict_logistic(r, K, s):
+    """
+    Exact solution of dN/dt = r N (1 - N/K) on one stretch, started from the stretch's first sample:
+        N(t) = K / (1 + ((K - N0)/N0) exp(-r (t - t0)))
+    s is a stretch dict with arrays "t" (age) and "N" (abundance).
+    """
+    t, N0 = s["t"] - s["t"][0], s["N"][0]
+    return K / (1 + ((K - N0) / N0) * np.exp(-r * t))
+
+
+def logistic_loss(r, K, stretches, loss):
+    """Total error of the logistic curves (one shared r) over all stretches."""
+    return sum(residual_sum(s["N"], predict_logistic(r, K, s), loss, LOG_C) for s in stretches)
+
+
+def fit_logistic(K, stretches, loss):
+    """Coarse grid over log(r), then a bounded refinement around the best grid point."""
+    grid = np.linspace(np.log(R_MIN), np.log(R_MAX), 241)
+    vals = [logistic_loss(np.exp(g), K, stretches, loss) for g in grid]
+    i = int(np.argmin(vals))
+    lo, hi = grid[max(i - 1, 0)], grid[min(i + 1, len(grid) - 1)]
+    res = minimize_scalar(lambda g: logistic_loss(np.exp(g), K, stretches, loss),
+                          bounds=(lo, hi), method="bounded")
+    r = float(np.exp(res.x))
+    at_bound = np.isclose(r, R_MIN, rtol=1e-3) or np.isclose(r, R_MAX, rtol=1e-3)
+    return r, at_bound
+
+
+# ---------------- Scoring ----------------
+def score(stretches, predict):
+    """Error of a prediction function over all stretches, on both the raw and the log scale."""
+    sq = sum(residual_sum(s["N"], predict(s), "squared") for s in stretches)
+    lg = sum(residual_sum(s["N"], predict(s), "log", LOG_C) for s in stretches)
+    return sq, lg
+
+
+def main():
+    """Read K, collect single-species stretches, fit r for each species, print and save the results."""
+    p = argparse.ArgumentParser(description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--select", choices=["logistic", "exponential"], default="logistic",
+                   help="which model's r is passed on to the alpha fit (default: logistic, "
+                        "the Lotka-Volterra model; exponential is for reference)")
+    p.add_argument("--loss", choices=["squared", "log"], default="squared",
+                   help="loss the logistic r is fitted on (default: squared)")
+    p.add_argument("--min-len", type=int, default=3,
+                   help="minimum samples per single-species stretch (default: 3)")
+    p.add_argument("--K-s", type=float, default=None, help="override K_s from step 1")
+    p.add_argument("--K-p", type=float, default=None, help="override K_p from step 1")
+    p.add_argument("--data", default=DATA_PATH, help="path to pa_sa_fit.csv")
+    args = p.parse_args()
+
+    if args.K_s is None or args.K_p is None:
+        K = read_json(K_JSON, "carrying_capacity/find_K.py")
+        K_s = args.K_s if args.K_s is not None else K["K_s"]
+        K_p = args.K_p if args.K_p is not None else K["K_p"]
+    else:
+        K_s, K_p = args.K_s, args.K_p
+    print(f"Using K_s = {K_s:.4f}, K_p = {K_p:.4f}  (logistic model only)\n")
+
+    df = load_data(args.data)
+    rows, chosen = [], {}
+    for species, K, rname in (("PA", K_p, "r_p"), ("SA", K_s, "r_s")):
+        stretches = [s for s in single_species_stretches(df, species, args.min_len)
+                     if np.ptp(s["t"]) > 0]                 # need time spread for a slope
+        if not stretches:
+            raise SystemExit(f"No {species}-only stretches with >= {args.min_len} samples.")
+        n_samples = sum(len(s["t"]) for s in stretches)
+        n_patients = len({(s["dataset"], s["subject"]) for s in stretches})
+        print(f"{species}: {len(stretches)} stretches, {n_samples} samples, {n_patients} patients")
+
+        r_exp, slopes = fit_exponential(stretches)
+        sq, lg = score(stretches, lambda s: predict_exponential(r_exp, s))
+        rows.append({"species": species, "model": "exponential", "r_per_year": r_exp,
+                     "K_used": np.nan, "sse_squared": sq, "sse_log": lg, "r_at_bound": False,
+                     "n_stretches": len(stretches), "n_samples": n_samples, "n_patients": n_patients,
+                     "stretch_slope_median": np.median(slopes),
+                     "stretch_slope_q25": np.quantile(slopes, 0.25),
+                     "stretch_slope_q75": np.quantile(slopes, 0.75),
+                     "stretch_slope_frac_negative": float(np.mean(slopes < 0))})
+
+        r_log, at_bound = fit_logistic(K, stretches, args.loss)
+        sq, lg = score(stretches, lambda s: predict_logistic(r_log, K, s))
+        rows.append({"species": species, "model": "logistic", "r_per_year": r_log,
+                     "K_used": K, "sse_squared": sq, "sse_log": lg, "r_at_bound": at_bound,
+                     "n_stretches": len(stretches), "n_samples": n_samples, "n_patients": n_patients})
+
+        chosen[rname] = r_log if args.select == "logistic" else r_exp
+
+    table = pd.DataFrame(rows)
+    os.makedirs(OUT_DIR, exist_ok=True)
+    table.to_csv(os.path.join(OUT_DIR, "growth_rates.csv"), index=False)
+
+    print("\nLogistic (primary, Lotka-Volterra) and exponential (reference):")
+    print("sse = error summed over all stretch samples. The exponential fits one intercept per "
+          "stretch, so its sse isn't like-for-like.")
+    show = ["species", "model", "r_per_year", "K_used", "sse_squared", "sse_log", "r_at_bound"]
+    print(table[show].to_string(index=False, float_format=lambda x: f"{x:.4g}"))
+    ex = table[table.model == "exponential"].set_index("species")
+    print("\nPer-stretch exponential slopes (sanity check):")
+    for sp in ("PA", "SA"):
+        print(f"  {sp}: median {ex.loc[sp, 'stretch_slope_median']:.4g}  "
+              f"IQR [{ex.loc[sp, 'stretch_slope_q25']:.4g}, {ex.loc[sp, 'stretch_slope_q75']:.4g}]  "
+              f"{ex.loc[sp, 'stretch_slope_frac_negative']:.0%} negative")
+    if (table.model.eq("exponential") & (table.r_per_year < 0)).any():
+        print("NOTE: a pooled exponential r is negative: on average the stretches shrink, "
+              "which pure exponential growth can't describe.")
+    if table.r_at_bound.any():
+        print(f"NOTE: a logistic r hit its search limit ({R_MIN} or {R_MAX} per year).")
+
+    selected = {"r_s": float(chosen["r_s"]), "r_p": float(chosen["r_p"]), "model": args.select,
+                "logistic_loss": args.loss, "K_s": K_s, "K_p": K_p, "units": "per year"}
+    write_json(R_JSON, selected)
+    print(f"\nSelected ({args.select}):  r_s = {selected['r_s']:.4g}   r_p = {selected['r_p']:.4g}  per year")
+    print(f"Saved {os.path.join(OUT_DIR, 'growth_rates.csv')}")
+    print(f"Saved {R_JSON}")
+
+
+if __name__ == "__main__":
+    main()
+\end{lstlisting}
+
+\subsection{Programs: Parameter estimation}
+\label{sec:app-fit}
+
+\subsubsection*{\texttt{carrying\_capacity/find\_K\_by\_age.py}}
+\addcontentsline{toc}{subsubsection}{\texttt{carrying\_capacity/find\_K\_by\_age.py}}
+Estimates the carrying capacities $K_s(t)$ and $K_p(t)$ as straight lines in age, fitted to each patient's peak abundance in single-species samples.
+\\ \textit{Run:} \texttt{python carrying\_capacity/find\_K\_by\_age.py --edges 1 18 30}
+
+\begin{lstlisting}[language=Python]
+"""
+Step 1: carrying capacities as straight lines in age, K(age) = b0 + b1*age, fitted by least squares
+to each patient's peak abundance in single-species samples (one peak per patient per age class).
+Output: results/carrying_capacity/K_by_age.json (read by later steps) plus csv/png.
+
+Usage (from the CF_Math folder):
+    python carrying_capacity/find_K_by_age.py
+    python carrying_capacity/find_K_by_age.py --edges 1 18 30      # the version used in the report
+    python carrying_capacity/find_K_by_age.py --loss log
+"""
+
+import argparse
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # CF_Math/
+sys.path.insert(0, os.path.join(ROOT, "model"))
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+from scipy.optimize import minimize  # noqa: E402
+
+from fit_utils import DATA_PATH, RESULTS, SUBJECT_KEY, load_data, write_json  # noqa: E402
+
+OUT_DIR = os.path.join(RESULTS, "carrying_capacity")
+SPECIES = {"PA": ("P", "K_p"), "SA": ("S", "K_s")}
+MIN_PATIENTS = 5          # warn below this many patients behind a discrete K
+LOG_C = 1e-5
+
+
+def class_names(edges):
+    """
+    Readable labels for the age classes defined by `edges`, and the class boundaries.
+    edges [1, 18] gives bounds [0, 1, 18, inf] and names ["infant (<1)", "child (1-18)", "adult (18+)"].
+    """
+    names = []
+    bounds = [0.0] + list(edges) + [np.inf]
+    for lo, hi in zip(bounds[:-1], bounds[1:]):
+        if lo == 0:
+            names.append(f"infant (<{hi:g})" if len(edges) and hi == edges[0] and hi <= 1 else f"<{hi:g}")
+        elif np.isinf(hi):
+            names.append(f"adult ({lo:g}+)" if lo >= 18 else f"{lo:g}+")
+        else:
+            names.append(f"child ({lo:g}-{hi:g})" if lo >= 1 and hi <= 18 else f"{lo:g}-{hi:g}")
+    return names, bounds
+
+
+def patient_peaks(df, edges):
+    """One row per (species, age class, patient): peak abundance and the age it occurred."""
+    names, bounds = class_names(edges)
+    # Label each sample with its age class ([lo, hi) intervals).
+    df = df.assign(age_class=pd.cut(df["age_years"], bounds, right=False, labels=names))
+    rows = []
+    for sp, (col, _k) in SPECIES.items():
+        # Single-species samples only: e.g. for PA, samples where PA is present and SA is not.
+        sub = df[(df["state"] == sp) & (df[col] > 0)]
+        # One group per (age class, patient); keep the sample with the highest abundance.
+        for (cls, *subj), g in sub.groupby(["age_class"] + SUBJECT_KEY, observed=True):
+            i = g[col].idxmax()
+            rows.append({"species": sp, "age_class": cls, "dataset": subj[0], "subject": subj[1],
+                         "peak": g.at[i, col], "age_at_peak": g.at[i, "age_years"],
+                         "n_samples": len(g)})
+    pts = pd.DataFrame(rows)
+    pts["age_class"] = pd.Categorical(pts["age_class"], categories=names, ordered=True)
+    return pts, names, bounds
+
+
+def fit_linear(age, peak, loss):
+    """K(age) = b0 + b1*age. Squared: ordinary least squares. Log: least squares on log scale."""
+    b1, b0 = np.polyfit(age, peak, 1)          # ordinary least-squares line (closed form)
+    if loss == "squared":
+        return float(b0), float(b1)
+
+    a_lo, a_hi = age.min(), age.max()
+
+    def obj(b):
+        if min(b[0] + b[1] * a_lo, b[0] + b[1] * a_hi) <= 0:   # K must stay positive over the data
+            return 1e10
+        return np.sum((np.log(peak + LOG_C) - np.log(b[0] + b[1] * age + LOG_C)) ** 2)
+
+    # Log loss: start Nelder-Mead from the least-squares line, or from a flat line if that
+    # line goes negative somewhere in the data range (log of a negative K is undefined).
+    start = [max(b0, peak.mean()), 0.0] if min(b0 + b1 * a_lo, b0 + b1 * a_hi) <= 0 else [b0, b1]
+    res = minimize(obj, start, method="Nelder-Mead", options={"xatol": 1e-8, "fatol": 1e-10,
+                                                              "maxiter": 5000})
+    return float(res.x[0]), float(res.x[1])
+
+
+def plot(pts, disc, lin, bounds, path):
+    """Figure: patient peaks vs age for each species, with the class medians and the fitted line."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    color = {"PA": "#2a78d6", "SA": "#eb6834"}
+    ink2, grid, surf = "#52514e", "#e6e5e0", "#fcfcfb"
+    a_max = float(pts["age_at_peak"].max()) * 1.03
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.6), sharey=True, facecolor=surf)
+    for ax, sp in zip(axes, ("PA", "SA")):
+        ax.set_facecolor(surf)
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.grid(color=grid, lw=0.8)
+        ax.set_axisbelow(True)
+        p = pts[pts.species == sp]
+        ax.scatter(p.age_at_peak, p.peak, s=26, color=color[sp], alpha=0.45, edgecolor="none",
+                   label="patient peak")
+        d = disc[disc.species == sp]
+        for _, r in d.iterrows():
+            lo, hi = r.age_lo, min(r.age_hi, a_max)
+            if np.isfinite(r.K):
+                ax.hlines(r.K, lo, hi, color=ink2, lw=2.5)
+                ax.text((lo + hi) / 2, r.K + 0.03, f"{r.K:.2f} (n={r.n_patients})", ha="center",
+                        fontsize=8, color=ink2)
+        b0, b1 = lin[sp]
+        xs = np.linspace(0, a_max, 200)
+        ax.plot(xs, b0 + b1 * xs, color=color[sp], lw=2, ls="--", label="linear K(age)")
+        ax.plot([], [], color=ink2, lw=2.5, label="class median")
+        for b in bounds[1:-1]:
+            ax.axvline(b, color=grid, lw=1.5, ls=":")
+        ax.set_title(f"{sp}: K_{'p' if sp == 'PA' else 's'} by age", loc="left", fontweight="bold")
+        ax.set_xlabel("Age (years)", color=ink2)
+        ax.set_xlim(0, a_max)
+        ax.set_ylim(0, 1.08)
+        ax.legend(frameon=False, fontsize=8.5, loc="upper right", labelcolor=ink2)
+    axes[0].set_ylabel("Peak relative abundance", color=ink2)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150, facecolor=surf)
+
+
+def main():
+    """Parse options, find the patient peaks, fit discrete and linear K, print and save them."""
+    p = argparse.ArgumentParser(description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--edges", type=float, nargs="+", default=[1.0, 18.0],
+                   help="age-class boundaries in years (default: 1 18 -> infant/child/adult)")
+    p.add_argument("--loss", choices=["squared", "log"], default="squared",
+                   help="loss for the linear fit (default: squared)")
+    p.add_argument("--no-plot", action="store_true", help="skip the figure")
+    p.add_argument("--data", default=DATA_PATH, help="path to pa_sa_fit.csv")
+    args = p.parse_args()
+
+    df = load_data(args.data)
+    pts, names, bounds = patient_peaks(df, sorted(args.edges))
+    os.makedirs(OUT_DIR, exist_ok=True)
+    pts.to_csv(os.path.join(OUT_DIR, "K_by_age_points.csv"), index=False)
+
+    # ---- discrete: median patient peak in each age class (with quartiles for spread) ----
+    rows = []
+    for sp in SPECIES:
+        for name, lo, hi in zip(names, bounds[:-1], bounds[1:]):
+            q = pts[(pts.species == sp) & (pts.age_class == name)]
+            rows.append({"species": sp, "age_class": name, "age_lo": lo, "age_hi": hi,
+                         "K": q.peak.median() if len(q) else np.nan, "n_patients": len(q),
+                         "q25": q.peak.quantile(.25) if len(q) else np.nan,
+                         "q75": q.peak.quantile(.75) if len(q) else np.nan})
+    disc = pd.DataFrame(rows)
+    disc.to_csv(os.path.join(OUT_DIR, "K_by_age_discrete.csv"), index=False)
+
+    # ---- linear: one straight line per species through all patient peaks ----
+    lin = {}
+    for sp in SPECIES:
+        q = pts[pts.species == sp]
+        lin[sp] = fit_linear(q.age_at_peak.to_numpy(), q.peak.to_numpy(), args.loss)
+
+    # ---- report ----
+    print("DISCRETE: median patient peak per age class (single-species samples)\n")
+    wide = disc.pivot(index="age_class", columns="species", values=["K", "n_patients"])
+    wide = wide.reindex(names)
+    for name in names:
+        kp, ks = wide.loc[name, ("K", "PA")], wide.loc[name, ("K", "SA")]
+        npa, nsa = int(wide.loc[name, ("n_patients", "PA")]), int(wide.loc[name, ("n_patients", "SA")])
+        print(f"  {name:<16} K_p = {kp:6.3f} (n={npa:>3})   K_s = {ks:6.3f} (n={nsa:>3})"
+              + ("   K_p <= K_s" if np.isfinite(kp) and np.isfinite(ks) and kp <= ks else ""))
+    thin = disc[disc.n_patients < MIN_PATIENTS]
+    for _, r in thin.iterrows():
+        print(f"  WARNING: {r.species} in {r.age_class} rests on only {r.n_patients} patient(s).")
+
+    a_max = float(pts.age_at_peak.max())
+    print(f"\nLINEAR ({args.loss} loss): K(age) = b0 + b1 * age, age in years")
+    for sp, (b0, b1) in lin.items():
+        k = SPECIES[sp][1]
+        print(f"  {k} = {b0:.4f} {b1:+.5f} * age    K(0) = {b0:.3f}   K({a_max:.0f}) = {b0 + b1 * a_max:.3f}")
+        if min(b0, b0 + b1 * a_max) <= 0 or max(b0, b0 + b1 * a_max) > 1:
+            print(f"  WARNING: linear {k} leaves (0, 1] within ages 0-{a_max:.0f}; "
+                  "clip it or use the discrete classes there.")
+    print("\nNote: the discrete K is a median, the linear fit is a mean trend; "
+          "they differ when the peaks are skewed.")
+
+    # Saved for the later steps (refit_r_coinfected.py, poster_option2.py, stability_by_age.py, ...).
+    write_json(os.path.join(OUT_DIR, "K_by_age.json"), {
+        "edges": sorted(args.edges),
+        "discrete": [{"age_class": r.age_class, "age_lo": r.age_lo,
+                      "age_hi": None if np.isinf(r.age_hi) else r.age_hi,
+                      "species": r.species, "K": None if np.isnan(r.K) else float(r.K),
+                      "n_patients": int(r.n_patients)} for r in disc.itertuples()],
+        "linear": {SPECIES[sp][1]: {"b0": b0, "b1": b1} for sp, (b0, b1) in lin.items()},
+        "linear_loss": args.loss, "age_range": [float(pts.age_at_peak.min()), a_max],
+    })
+    if not args.no_plot:
+        plot(pts, disc, lin, bounds, os.path.join(OUT_DIR, "K_by_age.png"))
+        print(f"Saved {os.path.join(OUT_DIR, 'K_by_age.png')}")
+    print(f"Saved {OUT_DIR}\\K_by_age_points.csv, K_by_age_discrete.csv, K_by_age.json")
+
+
+if __name__ == "__main__":
+    main()
+\end{lstlisting}
+
+\subsubsection*{\texttt{age\_groups/fit\_linear\_K\_age.py}}
+\addcontentsline{toc}{subsubsection}{\texttt{age\_groups/fit\_linear\_K\_age.py}}
+Building blocks of the age-dependent model used by the programs below: $K(t)$, simulation along a patient's sample ages, the coexistence point, the least-squares loss, and the largest $\alpha$ values that keep the coexistence point positive.
+\\ \textit{Run:} \texttt{python age\_groups/fit\_linear\_K\_age.py}
+
+\begin{lstlisting}[language=Python]
+"""
+Option 2 model: K_s(age), K_p(age) linear (from find_K_by_age.py), one constant alpha pair.
+Fits the alphas on co-infected trajectories with K and r fixed. Other scripts import Kage,
+simulate, equilibrium, loss and limits from this file.
+
+Run order (this file and refit_r_coinfected.py use each other's output):
+    1. python age_groups/fit_linear_K_age.py --r-source stretches
+    2. python age_groups/refit_r_coinfected.py
+    3. python age_groups/fit_linear_K_age.py
+Other usage:
+    python age_groups/fit_linear_K_age.py --starts 16
+"""
+
+import argparse
+import json
+import os
+import sys
+import time
+import warnings
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # CF_Math/
+for sub in ("model", "growth_rates"):
+    sys.path.insert(0, os.path.join(ROOT, sub))
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+from scipy.integrate import solve_ivp  # noqa: E402
+from scipy.optimize import minimize, minimize_scalar  # noqa: E402
+
+from fit_utils import (DATA_PATH, RESULTS, coinfected_trajectories, load_data,  # noqa: E402
+                       single_species_stretches, write_json)
+from fit_growth_rates import R_MAX, R_MIN, predict_logistic  # noqa: E402
+
+OUT_DIR = os.path.join(RESULTS, "age_groups", "linear_K")
+K_JSON_AGE = os.path.join(RESULTS, "carrying_capacity", "K_by_age.json")
+MODES = ("coinfected", "full")
+GROUPS = {"pediatric": (0, 18), "adult": (18, np.inf)}
+BOUNDS = [(0, 20), (0, 20)]   # box bounds on (alpha_sp, alpha_ps)
+EPS = 1e-6                    # keeps the fitted alphas strictly inside the constraints
+K_FLOOR = 1e-3                # K is never allowed below this (avoids dividing by ~0 at extreme ages)
+
+
+class Kage:
+    """
+    Carrying capacities as straight lines in age, read from K_by_age.json:
+        K_s(age) = s0 + s1 age,   K_p(age) = p0 + p1 age
+    Ks(a) and Kp(a) accept a number or an array of ages.
+    """
+
+    def __init__(self, path=K_JSON_AGE):
+        lin = json.load(open(path))["linear"]
+        self.s0, self.s1 = lin["K_s"]["b0"], lin["K_s"]["b1"]
+        self.p0, self.p1 = lin["K_p"]["b0"], lin["K_p"]["b1"]
+
+    def Ks(self, a):
+        return np.maximum(self.s0 + self.s1 * np.asarray(a, float), K_FLOOR)
+
+    def Kp(self, a):
+        return np.maximum(self.p0 + self.p1 * np.asarray(a, float), K_FLOOR)
+
+
+# ---------------- r ----------------
+def fit_r(df, K):
+    """
+    First (rejected) way of getting r: a logistic curve with one shared r per species, fitted to
+    the single-species stretches, each stretch using K at its own mean age. Kept for comparison;
+    with the default --r-source coinfected this r is printed but not used.
+    The search is a grid over log(r), refined with a bounded 1-D minimiser around the best point.
+    """
+    out = []
+    for sp, kf, name in (("PA", K.Kp, "r_p"), ("SA", K.Ks, "r_s")):
+        st = [s for s in single_species_stretches(df, sp, 3) if np.ptp(s["t"]) > 0]
+        Kj = [float(kf(s["t"].mean())) for s in st]
+        f = lambda lg: sum(np.sum((s["N"] - predict_logistic(np.exp(lg), k, s)) ** 2) for s, k in zip(st, Kj))
+        grid = np.linspace(np.log(R_MIN), np.log(R_MAX), 241)
+        i = int(np.argmin([f(g) for g in grid]))
+        res = minimize_scalar(f, bounds=(grid[max(i - 1, 0)], grid[min(i + 1, 240)]), method="bounded")
+        r = float(np.exp(res.x))
+        out.append({"species": sp, "param": name, "r_linear_K": r, "n_stretches": len(st),
+                    "K_range_used": f"{min(Kj):.3f}-{max(Kj):.3f}", "sse": float(res.fun),
+                    "at_bound": bool(np.isclose(r, R_MIN, rtol=1e-3) or np.isclose(r, R_MAX, rtol=1e-3))})
+    return pd.DataFrame(out)
+
+
+# ---------------- model ----------------
+def simulate(r_s, r_p, a_sp, a_ps, K, t, y0):
+    """
+    Integrate the age-dependent LV model from y0 = [S0, P0] at age t[0] and return S and P at every
+    age in t (array of shape (2, len(t))), or None if the solver fails.
+    K changes with age inside the right-hand side, so this is the non-autonomous model.
+    Repeated ages (several samples at one age) are integrated once and copied back.
+    """
+    t_u, inv = np.unique(t, return_inverse=True)
+    if len(t_u) == 1:
+        return np.tile(np.array(y0, float)[:, None], len(t))
+
+    def rhs(tt, y):
+        # Negative values are treated as 0 so tiny solver overshoots below 0 can't grow.
+        S, P = max(y[0], 0), max(y[1], 0)
+        ks, kp = K.Ks(tt), K.Kp(tt)
+        return [r_s * S * (1 - (S + a_sp * P) / ks), r_p * P * (1 - (P + a_ps * S) / kp)]
+
+    sol = solve_ivp(rhs, (t_u[0], t_u[-1]), y0, t_eval=t_u, method="LSODA")
+    if not sol.success or sol.y.shape[1] != len(t_u) or not np.all(np.isfinite(sol.y)):
+        return None
+    return sol.y[:, inv]
+
+
+def equilibrium(a, a_sp, a_ps, K):
+    """Coexistence point (S*, P*) at age(s) a, with K frozen at its value for that age."""
+    ks, kp = K.Ks(a), K.Kp(a)
+    den = 1 - a_sp * a_ps
+    return (ks - a_sp * kp) / den, (kp - a_ps * ks) / den
+
+
+def loss(x, r, K, trajs):
+    """
+    Fitting objective: summed squared error between model and data over all trajectories.
+    x = (alpha_sp, alpha_ps), r = (r_s, r_p). Each patient's simulation starts at their first
+    observed (S, P), so only the later samples contribute error. A failed solve returns a large
+    penalty so the optimiser moves away from those parameters.
+    """
+    tot = 0.0
+    for t, S, P in trajs:
+        y = simulate(r[0], r[1], x[0], x[1], K, t, [S[0], P[0]])
+        if y is None:
+            return 1e10
+        tot += np.sum((S - y[0]) ** 2) + np.sum((P - y[1]) ** 2)
+    return tot
+
+
+def limits(trajs, K):
+    """
+    Largest alphas that keep the coexistence point positive at every age in these trajectories.
+    S* > 0 needs alpha_sp < K_s/K_p and P* > 0 needs alpha_ps < K_p/K_s. Because K_p/K_s rises
+    steadily with age, the tightest limits are at the youngest and oldest ages.
+    Returns (alpha_sp limit, alpha_ps limit, (youngest age, oldest age)).
+    """
+    ages = np.concatenate([t for t, _S, _P in trajs])
+    lo, hi = ages.min(), ages.max()
+    # a_sp * Kp/Ks < 1 tightest where Kp/Ks is largest; a_ps * Ks/Kp < 1 where Ks/Kp is largest
+    ratio = K.Kp(np.array([lo, hi])) / K.Ks(np.array([lo, hi]))
+    return 1 / ratio.max(), ratio.min(), (lo, hi)
+
+
+def fit_alpha(trajs, r, K, n_starts, seed):
+    """
+    Fit (alpha_sp, alpha_ps) with r and K(age) fixed, by constrained least squares (SLSQP).
+    Constraints: alpha_sp*alpha_ps < 1 (so E* is stable when it is positive) and each alpha below
+    its limit from limits(). Several starting points guard against local minima; the best
+    feasible result is kept. Returns (alpha_sp, alpha_ps, feasible).
+    """
+    sp_max, ps_max, _ = limits(trajs, K)
+    cons = [{"type": "ineq", "fun": lambda x: (1 - EPS) - x[0] * x[1]},
+            {"type": "ineq", "fun": lambda x: (1 - EPS) * sp_max - x[0]},
+            {"type": "ineq", "fun": lambda x: (1 - EPS) * ps_max - x[1]}]
+    # Starting points: one in the middle of the allowed region, the rest random but feasible.
+    rng = np.random.default_rng(seed)
+    starts = [[0.5 * min(sp_max, 1), 0.5 * min(ps_max, 1)]]
+    while len(starts) < n_starts:
+        x = [rng.uniform(0, min(sp_max, 20)), rng.uniform(0, min(ps_max, 20))]
+        if x[0] * x[1] < 1:
+            starts.append(x)
+    best = None
+    for x0 in starts:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            res = minimize(loss, x0, args=(r, K, trajs), method="SLSQP", bounds=BOUNDS, constraints=cons,
+                           options={"maxiter": 100})
+        ok = res.x[0] * res.x[1] < 1 and res.x[0] < sp_max and res.x[1] < ps_max
+        key = (not ok, res.fun)          # prefer feasible results, then lower error
+        if best is None or key < best[0]:
+            best = (key, res)
+    return float(best[1].x[0]), float(best[1].x[1]), not best[0][0]
+
+
+def scores(trajs, r, a, K):
+    """
+    Collect observed values and predictions for every sample after each trajectory's first:
+    model simulation (Sh, Ph), equilibrium at that age (Se, Pe), and the error of simply
+    carrying the first value forward ("persistence"). Used by r2().
+    """
+    S_all, P_all, Sh, Ph, Se, Pe, carry = [], [], [], [], [], [], 0.0
+    for t, S, P in trajs:
+        y = simulate(r[0], r[1], a[0], a[1], K, t, [S[0], P[0]])
+        s_eq, p_eq = equilibrium(t, a[0], a[1], K)
+        S_all.append(S[1:]); P_all.append(P[1:]); Sh.append(y[0][1:]); Ph.append(y[1][1:])
+        Se.append(s_eq[1:]); Pe.append(p_eq[1:])
+        carry += np.sum((S[1:] - S[0]) ** 2) + np.sum((P[1:] - P[0]) ** 2)
+    return {k: np.concatenate(v) for k, v in
+            {"S": S_all, "P": P_all, "Sh": Sh, "Ph": Ph, "Se": Se, "Pe": Pe}.items()}, carry
+
+
+def r2(parts_list):
+    """
+    R^2-type scores, each = 1 - (model error) / (error of a simpler prediction):
+        R2          vs predicting the overall mean of S and P
+        R2_S, R2_P  the same for each species
+        R2_vs_eq    vs predicting S*(age), P*(age)
+        R2_persist  vs the persistence prediction (each patient's first value)
+    Positive means the model beats that simpler prediction.
+    """
+    c = {k: np.concatenate([p[0][k] for p in parts_list]) for k in parts_list[0][0]}
+    carry = sum(p[1] for p in parts_list)
+    sst_S, sst_P = np.sum((c["S"] - c["S"].mean()) ** 2), np.sum((c["P"] - c["P"].mean()) ** 2)
+    sse_S, sse_P = np.sum((c["S"] - c["Sh"]) ** 2), np.sum((c["P"] - c["Ph"]) ** 2)
+    eq = np.sum((c["S"] - c["Se"]) ** 2) + np.sum((c["P"] - c["Pe"]) ** 2)
+    return {"n_scored": len(c["S"]), "R2": 1 - (sse_S + sse_P) / (sst_S + sst_P),
+            "R2_S": 1 - sse_S / sst_S, "R2_P": 1 - sse_P / sst_P,
+            "R2_vs_eq": 1 - (sse_S + sse_P) / eq, "R2_eq_vs_mean": 1 - eq / (sst_S + sst_P),
+            "R2_persist": 1 - carry / (sst_S + sst_P), "sse": sse_S + sse_P,
+            "obs_mean_S": c["S"].mean(), "obs_mean_P": c["P"].mean()}
+
+
+def main():
+    """Fit the alphas for the constant and split versions, score them and save params.json."""
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--starts", type=int, default=8)
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--data", default=DATA_PATH)
+    p.add_argument("--r-source", choices=["coinfected", "stretches"], default="coinfected",
+                   help="coinfected (default): r_s, r_p from age_groups/refit_r_coinfected.py (full mode), "
+                        "fitted with the alphas on the co-infected trajectories; stretches: the first version, "
+                        "a logistic fit to single-species stretches")
+    args = p.parse_args()
+    t0 = time.time()
+
+    K = Kage()
+    df = load_data(args.data)
+    os.makedirs(OUT_DIR, exist_ok=True)
+    print(f"K_s(age) = {K.s0:.4f} {K.s1:+.5f}*age   K_p(age) = {K.p0:.4f} {K.p1:+.5f}*age")
+
+    rt = fit_r(df, K)
+    rt["r_constant_K"] = [json.load(open(os.path.join(RESULTS, "growth_rates", "r_selected.json")))[k]
+                          for k in rt.param]
+    r_st = (float(rt.set_index("param").at["r_s", "r_linear_K"]), float(rt.set_index("param").at["r_p", "r_linear_K"]))
+    if args.r_source == "coinfected":
+        q = json.load(open(os.path.join(RESULTS, "r_refit_coinfected", "params.json")))["full"]
+        r = (float(q["r_s"]), float(q["r_p"]))
+        rt["r_coinfected_trajectories"] = [r[0] if k == "r_s" else r[1] for k in rt.param]
+    else:
+        r = r_st
+    rt["r_used"] = [r[0] if k == "r_s" else r[1] for k in rt.param]
+    rt.to_csv(os.path.join(OUT_DIR, "r_refit.csv"), index=False)
+    print(rt.to_string(index=False))
+    print(f"r used ({args.r_source}): r_s = {r[0]:.4f}, r_p = {r[1]:.4f}")
+
+    rows, params = [], {}
+    for mode in MODES:
+        # constant alpha, all ages
+        trajs = coinfected_trajectories(df, mode, 3)
+        a_sp, a_ps, ok = fit_alpha(trajs, r, K, args.starts, args.seed)
+        _sp, _ps, (lo, hi) = limits(trajs, K)
+        sc = r2([scores(trajs, r, (a_sp, a_ps), K)])
+        rows.append({"version": "constant alpha", "group": "all", "mode": mode, "r_s": r[0], "r_p": r[1],
+                     "alpha_sp": a_sp, "alpha_ps": a_ps, "feasible": ok, "age_lo": lo, "age_hi": hi,
+                     "n_patients": len(trajs), **sc})
+        params[f"constant_all_{mode}"] = {"alpha_sp": a_sp, "alpha_ps": a_ps}
+        # split alpha
+        parts = []
+        for g, (glo, ghi) in GROUPS.items():
+            dg = df[(df.age_years >= glo) & (df.age_years < ghi)]
+            tg = coinfected_trajectories(dg, mode, 3)
+            a_sp, a_ps, ok = fit_alpha(tg, r, K, args.starts, args.seed)
+            _sp, _ps, (lo, hi) = limits(tg, K)
+            pt = scores(tg, r, (a_sp, a_ps), K)
+            parts.append(pt)
+            rows.append({"version": "split alpha", "group": g, "mode": mode, "r_s": r[0], "r_p": r[1],
+                         "alpha_sp": a_sp, "alpha_ps": a_ps, "feasible": ok, "age_lo": lo, "age_hi": hi,
+                         "n_patients": len(tg), **r2([pt])})
+            params[f"split_{g}_{mode}"] = {"alpha_sp": a_sp, "alpha_ps": a_ps}
+        rows.append({"version": "split alpha", "group": "combined", "mode": mode, "r_s": r[0], "r_p": r[1],
+                     "n_patients": rows[-1]["n_patients"] + rows[-2]["n_patients"], **r2(parts)})
+        print(f"  {mode} done ({time.time() - t0:.0f}s)")
+
+    tab = pd.DataFrame(rows)
+    # equilibrium at representative ages
+    for a in (0.5, 10, 25, 40):
+        s, pp = [], []
+        for row in tab.itertuples():
+            if pd.isna(row.alpha_sp) or not (row.age_lo - 1 <= a <= row.age_hi + 1 or row.group == "all"):
+                s.append(np.nan); pp.append(np.nan); continue
+            e = equilibrium(np.array([a]), row.alpha_sp, row.alpha_ps, K)
+            s.append(float(e[0][0])); pp.append(float(e[1][0]))
+        tab[f"S*({a:g})"], tab[f"P*({a:g})"] = s, pp
+    tab.to_csv(os.path.join(OUT_DIR, "params.csv"), index=False)
+    write_json(os.path.join(OUT_DIR, "params.json"),
+               {"K_linear": {"K_s": [K.s0, K.s1], "K_p": [K.p0, K.p1]}, "r_s": r[0], "r_p": r[1],
+                "r_source": args.r_source, "alphas": params})
+    show = ["version", "group", "mode", "alpha_sp", "alpha_ps", "n_patients", "n_scored", "R2", "R2_vs_eq",
+            "R2_eq_vs_mean", "R2_persist", "S*(0.5)", "P*(0.5)", "S*(10)", "P*(10)", "S*(25)", "P*(25)", "S*(40)", "P*(40)"]
+    with pd.option_context("display.width", 260):
+        print(tab[show].to_string(index=False, float_format=lambda x: f"{x:.3f}"))
+    plot_eq(df, tab, K, os.path.join(OUT_DIR, "equilibrium_by_age.png"))
+    print(f"Saved to {OUT_DIR}  ({time.time() - t0:.0f}s)")
+
+
+def plot_eq(df, tab, K, path):
+    """Figure: S*(age), P*(age) for each version against the observed mean S and P by age bin."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    C = {"P": "#2a78d6", "S": "#eb6834"}
+    INK2, GRID, SURF = "#52514e", "#e6e5e0", "#fcfcfb"
+    bins = [0, 1, 6, 12, 18, 25, 35, 60]
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5.2), facecolor=SURF, sharey=True)
+    for ax, mode in zip(axes, MODES):
+        ax.set_facecolor(SURF)
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.grid(color=GRID, lw=0.8)
+        # observed: co-infected samples (mode-consistent) binned by age
+        obs = []
+        for t, S, P in coinfected_trajectories(df, mode, 3):
+            obs.append(pd.DataFrame({"age": t, "S": S, "P": P}))
+        obs = pd.concat(obs)
+        obs["bin"] = pd.cut(obs.age, bins, right=False)
+        g = obs.groupby("bin", observed=True).agg(age=("age", "median"), S=("S", "mean"), P=("P", "mean"),
+                                                  n=("S", "size"))
+        for sp in ("S", "P"):
+            ax.scatter(g.age, g[sp], s=np.clip(g.n, 15, 150), color=C[sp], alpha=0.35, edgecolor=C[sp],
+                       label=f"observed mean {sp} (size = n)")
+        ages = np.linspace(0.05, 55, 400)
+        row = tab[(tab.version == "constant alpha") & (tab["mode"] == mode)].iloc[0]
+        s, p = equilibrium(ages, row.alpha_sp, row.alpha_ps, K)
+        ax.plot(ages, s, color=C["S"], ls=":", lw=1.8, label="S*, constant alpha")
+        ax.plot(ages, p, color=C["P"], ls=":", lw=1.8, label="P*, constant alpha")
+        for gname, (glo, ghi) in GROUPS.items():
+            row = tab[(tab.version == "split alpha") & (tab["mode"] == mode) & (tab.group == gname)].iloc[0]
+            a = ages[(ages >= glo) & (ages < min(ghi, 60))]
+            s, p = equilibrium(a, row.alpha_sp, row.alpha_ps, K)
+            ax.plot(a, s, color=C["S"], lw=2.4, label="S*, split alpha" if gname == "pediatric" else None)
+            ax.plot(a, p, color=C["P"], lw=2.4, label="P*, split alpha" if gname == "pediatric" else None)
+        ax.plot(ages, K.Ks(ages), color=C["S"], lw=1, alpha=0.5, ls="--", label="K_s(age)")
+        ax.plot(ages, K.Kp(ages), color=C["P"], lw=1, alpha=0.5, ls="--", label="K_p(age)")
+        ax.axvline(18, color=GRID, lw=1.5)
+        ax.set_title(f"Equilibrium vs age, linear K(age), {mode} trajectories", loc="left", fontweight="bold",
+                     fontsize=10)
+        ax.set_xlabel("Age (years)", color=INK2)
+        ax.set_ylim(0, 0.85)
+    axes[0].set_ylabel("Relative abundance", color=INK2)
+    axes[1].legend(frameon=False, fontsize=8, loc="upper left", ncol=2)
+    fig.tight_layout()
+    fig.savefig(path, dpi=140, facecolor=SURF)
+
+
+if __name__ == "__main__":
+    main()
+\end{lstlisting}
+
+\subsubsection*{\texttt{age\_groups/refit\_r\_coinfected.py}}
+\addcontentsline{toc}{subsubsection}{\texttt{age\_groups/refit\_r\_coinfected.py}}
+Fits $r_s$, $r_p$, $\alpha_{sp}$ and $\alpha_{ps}$ together by constrained least squares (SLSQP, seven starting points) on the co-infected patient trajectories, with $K(t)$ fixed.
+\\ \textit{Run:} \texttt{python age\_groups/refit\_r\_coinfected.py}
+
+\begin{lstlisting}[language=Python]
+"""
+Fit r_s, r_p, alpha_sp, alpha_ps together on the co-infected trajectories (K(age) fixed), with SLSQP
+from 7 starting points. Constraints: 0 <= alpha <= 20, alpha_sp*alpha_ps < 1, positive coexistence
+point at every age, 0.01 <= r <= 50. The "full" result is the one in the report.
+Output: <RESULTS>/r_refit_coinfected/ (params.json, dominance.csv, simulations).
+
+Usage (from the CF_Math folder):
+    CF_DATA=processed/clean/pa_sa_fit_dupavg.csv CF_RESULTS=results/dupavg python age_groups/refit_r_coinfected.py
+"""
+
+import json
+import os
+import sys
+import time
+import warnings
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for sub in ("model", "age_groups", "analysis"):
+    sys.path.insert(0, os.path.join(ROOT, sub))
+
+import matplotlib  # noqa: E402
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+from scipy.optimize import minimize  # noqa: E402
+
+import fit_linear_K_age as flk  # noqa: E402
+import simulate_trajectories as st  # noqa: E402
+from fit_utils import RESULTS, coinfected_trajectories, load_data  # noqa: E402
+
+OUT = os.path.join(RESULTS, "r_refit_coinfected")
+EPS = 1e-6                          # keeps the alphas strictly inside the constraints
+BANDS = [0, 1, 18, 30, np.inf]      # age bands (years) for the age-band-mean benchmark
+
+
+def fit_all(trajs, K, start_alphas):
+    """
+    Fit x = (r_s, r_p, alpha_sp, alpha_ps) together by constrained least squares (SLSQP).
+
+    Constraints:  alpha_sp*alpha_ps < 1,  alpha_sp < K_s/K_p and alpha_ps < K_p/K_s at every age
+    in the data (so E* stays positive), 0.01 <= r <= 50 and 0 <= alpha <= 20 (box bounds).
+    Returns the best feasible scipy result and the two alpha limits.
+    """
+    sp_max, ps_max, _ = flk.limits(trajs, K)
+    # flk.loss takes (alphas, rs, ...), so split x into its alpha and r parts.
+    obj = lambda x: flk.loss(x[2:], x[:2], K, trajs)
+    cons = [{"type": "ineq", "fun": lambda x: (1 - EPS) - x[2] * x[3]},
+            {"type": "ineq", "fun": lambda x: (1 - EPS) * sp_max - x[2]},
+            {"type": "ineq", "fun": lambda x: (1 - EPS) * ps_max - x[3]}]
+    bounds = [(0.01, 50), (0.01, 50), (0, 20), (0, 20)]
+    # Starting points: four r values with the earlier alphas, plus three spread-out guesses.
+    a0 = [min(start_alphas[0], 0.95 * sp_max), min(start_alphas[1], 0.95 * ps_max)]
+    starts = [[r, r, *a0] for r in (0.3, 1.0, 3.0, 8.0)] + [[1.0, 1.0, 0.5 * sp_max, 0.5 * ps_max],
+                                                             [2.0, 0.5, 0.1, 0.2], [0.5, 2.0, 0.2, 0.1]]
+    best = None
+    for x0 in starts:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            res = minimize(obj, x0, method="SLSQP", bounds=bounds, constraints=cons, options={"maxiter": 200})
+        ok = res.x[2] * res.x[3] < 1 and res.x[2] < sp_max and res.x[3] < ps_max
+        print(f"    start {np.round(x0, 3)} -> {np.round(res.x, 4)}  SSE {res.fun:.3f}  {'ok' if ok else 'infeasible'}",
+              flush=True)
+        if ok and (best is None or res.fun < best.fun):
+            best = res
+    return best, sp_max, ps_max
+
+
+def scores(trajs, r, a, K):
+    """
+    Goodness of fit on the trajectories (all samples after each patient's first):
+        SSE                    summed squared error of the model
+        R2_vs_mean             1 - SSE / error of predicting the overall mean
+        R2_vs_ageband_means    1 - SSE / error of predicting each age band's mean
+        R2_persistence         1 - error of carrying each patient's first value forward / error of the mean
+    """
+    parts, carry = flk.scores(trajs, r, a, K)
+    c = parts
+    sst = np.sum((c["S"] - c["S"].mean()) ** 2) + np.sum((c["P"] - c["P"].mean()) ** 2)
+    sse = np.sum((c["S"] - c["Sh"]) ** 2) + np.sum((c["P"] - c["Ph"]) ** 2)
+    ages = np.concatenate([t[1:] for t, _S, _P in trajs])
+    band = pd.cut(ages, BANDS, right=False)
+    d = pd.DataFrame({"S": c["S"], "P": c["P"], "band": band})
+    bm = d.groupby("band", observed=True)[["S", "P"]].transform("mean")
+    ss_band = np.sum((d.S - bm.S) ** 2) + np.sum((d.P - bm.P) ** 2)
+    return {"SSE": sse, "R2_vs_mean": 1 - sse / sst, "R2_vs_ageband_means": 1 - sse / ss_band,
+            "R2_persistence": 1 - carry / sst, "n_scored": len(c["S"])}
+
+
+def dominance(df, a, K):
+    """
+    How often the model picks the right dominant species.
+    For every sample with SA or PA present (S + P > 0.02): observed label = PA-dominant if P > S;
+    predicted label = PA-dominant if P*(age) > S*(age). Reports accuracy, balanced accuracy
+    (mean of the hit rates for each class, so the more common class can't inflate it),
+    for all such samples and co-infected ones only.
+    """
+    d = df[df.state.isin(["PA", "SA", "both"]) & (df.S + df.P > 0.02)]
+    rows = []
+    for name, q in (("all samples with PA or SA", d), ("co-infected samples only", d[d.state == "both"])):
+        obs = (q.P > q.S).astype(int).to_numpy()
+        s, p = flk.equilibrium(q.age_years.to_numpy(), a[0], a[1], K)
+        pred = (np.maximum(p, 0) > np.maximum(s, 0)).astype(int)
+        tpr, tnr = (pred[obs == 1] == 1).mean(), (pred[obs == 0] == 0).mean()
+        rows.append({"sample_set": name, "n": len(obs), "accuracy": (obs == pred).mean(),
+                     "balanced_accuracy": (tpr + tnr) / 2})
+    return rows
+
+
+def simulate_runs(r, a, K, out_dir, label):
+    """
+    Grid of forward simulations with the fitted parameters: start ages 0.1-30 years crossed with a
+    12 x 12 grid of starting (S0, P0) with S0 + P0 <= 1. Records when (if ever) P overtakes S for good
+    and saves a summary table and figures. (The report's 78-patient simulation is done separately by
+    analysis/simulate_trajectories.py.)
+    """
+    p = {"r_s": r[0], "r_p": r[1], "Ks": K.Ks, "Kp": K.Kp, "alphas": lambda age: (a[0], a[1]), "label": label}
+    os.makedirs(out_dir, exist_ok=True)
+    grid = np.linspace(0.01, 0.95, 12)
+    starts = [0.1, 1, 2, 5, 10, 15, 20, 25, 30]
+    runs, cx = [], []
+    for a0 in starts:
+        for S0 in grid:
+            for P0 in grid:
+                if S0 + P0 > 1:
+                    continue
+                t, y = st.simulate(p, a0, S0, P0)
+                runs.append({"start_age": a0, "S0": S0, "P0": P0, "t": t, "y": y})
+                age, kind = st.run_crossover(t, y)
+                cx.append({"start_age": a0, "S0": S0, "P0": P0, "crossover_age": age, "outcome": kind})
+    cx = pd.DataFrame(cx)
+    summ = cx.groupby("start_age").agg(runs=("outcome", "size"),
+                                       crossed=("outcome", lambda v: int((v == "crossed").sum())),
+                                       PA_throughout=("outcome", lambda v: int((v == "PA-dominant throughout").sum())),
+                                       SA_at_end=("outcome", lambda v: int((v == "SA-dominant at end").sum())),
+                                       crossover_median=("crossover_age", "median"),
+                                       crossover_min=("crossover_age", "min"),
+                                       crossover_max=("crossover_age", "max"))
+    summ.to_csv(os.path.join(out_dir, "crossover_summary.csv"))
+    cx.to_csv(os.path.join(out_dir, "crossovers.csv"), index=False)
+    st.plot_time(runs, p, [0.1, 5, 15, 25], os.path.join(out_dir, "timeseries.png"), zoom=False)
+    st.plot_time(runs, p, [0.1, 5, 15, 25], os.path.join(out_dir, "first_year.png"), zoom=True)
+    fig, ax = plt.subplots(figsize=(8, 4), facecolor=st.SURF)
+    st.style(ax)
+    v = cx.crossover_age.dropna()
+    ax.hist(v, bins=np.arange(0, st.END_AGE + 0.25, 0.25), color=st.C["P"], alpha=0.8)
+    for xc in st.equilibrium_crossover(p):
+        ax.axvline(xc, color="#111", ls="--", lw=1.5, label=f"S* = P* at {xc:.1f} y")
+    ax.set_xlabel("Age at which P overtakes S for good (years)", color=st.INK2)
+    ax.set_ylabel("Runs", color=st.INK2)
+    ax.set_title(f"Crossover ages over {len(cx)} runs", loc="left", fontweight="bold", fontsize=10)
+    ax.legend(frameon=False, fontsize=8)
+    fig.tight_layout()
+    fig.savefig(os.path.join(out_dir, "crossover_hist.png"), dpi=130, facecolor=st.SURF)
+    plt.close(fig)
+    return summ, st.equilibrium_crossover(p)
+
+
+def main():
+    """For each trajectory mode: fit r and alphas, compare with the earlier values, simulate, save."""
+    t0 = time.time()
+    df = load_data()
+    K = flk.Kage()
+    cur = json.load(open(os.path.join(RESULTS, "age_groups", "linear_K", "params.json")))
+    os.makedirs(OUT, exist_ok=True)
+    rows, dom, params = [], [], {}
+    for mode in ("full", "coinfected"):
+        trajs = coinfected_trajectories(df, mode, 3)
+        ca = cur["alphas"][f"constant_all_{mode}"]
+        r_cur, a_cur = (cur["r_s"], cur["r_p"]), (ca["alpha_sp"], ca["alpha_ps"])
+        print(f"{mode}: {len(trajs)} trajectories", flush=True)
+        res, sp_max, ps_max = fit_all(trajs, K, a_cur)
+        r_new, a_new = tuple(res.x[:2]), tuple(res.x[2:])
+        params[mode] = {"r_s": r_new[0], "r_p": r_new[1], "alpha_sp": a_new[0], "alpha_ps": a_new[1],
+                        "alpha_sp_limit": sp_max, "alpha_ps_limit": ps_max}
+        for label, r, a in (("current option 2 (r from stretches)", r_cur, a_cur),
+                            ("r refitted on co-infected trajectories", r_new, a_new)):
+            eqx = st.equilibrium_crossover({"Ks": K.Ks, "Kp": K.Kp, "alphas": lambda age, a=a: a})
+            rows.append({"mode": mode, "version": label, "r_s": r[0], "r_p": r[1],
+                         "settling_months_slowest": 12 / min(r), "alpha_sp": a[0], "alpha_ps": a[1],
+                         "alpha_sp_at_limit": bool(a[0] > 0.999 * sp_max * (1 - EPS)),
+                         "equilibrium_crossover": eqx[0] if eqx else np.nan,
+                         "n_trajectories": len(trajs), **scores(trajs, r, a, K)})
+            for d in dominance(df, a, K):
+                dom.append({"mode": mode, "version": label, **d})
+        lab = (f"r refitted ({mode}): r_s={r_new[0]:.2f}, r_p={r_new[1]:.2f}, "
+               f"a_sp={a_new[0]:.3f}, a_ps={a_new[1]:.3f}")
+        summ, eqx = simulate_runs(r_new, a_new, K, os.path.join(OUT, "simulations", mode), lab)
+        print(f"  simulation ({mode}): equilibrium crossover {eqx}\n{summ.to_string(float_format=lambda x: f'{x:.2f}')}",
+              flush=True)
+    tab = pd.DataFrame(rows)
+    tab.to_csv(os.path.join(OUT, "params.csv"), index=False)
+    pd.DataFrame(dom).to_csv(os.path.join(OUT, "dominance.csv"), index=False)
+    json.dump(params, open(os.path.join(OUT, "params.json"), "w"), indent=2)
+    with pd.option_context("display.width", 250):
+        print(tab.to_string(index=False, float_format=lambda x: f"{x:.3f}"))
+        print(pd.DataFrame(dom).to_string(index=False, float_format=lambda x: f"{x:.3f}"))
+    print(f"Saved to {OUT} ({time.time() - t0:.0f}s)")
+
+
+if __name__ == "__main__":
+    main()
+\end{lstlisting}
+
+\subsection{Programs: Model analysis: stability, simulation and PA share}
+\label{sec:app-analysis}
+
+\subsubsection*{\texttt{analysis/stability\_by\_age.py}}
+\addcontentsline{toc}{subsubsection}{\texttt{analysis/stability\_by\_age.py}}
+Fixed points and Jacobian eigenvalues at fixed ages (Table Y), settling times, and the ages where $K_s=K_p$, $S^*=P^*$ and $S^*=0$.
+\\ \textit{Run:} \texttt{python analysis/stability\_by\_age.py}
+
+\begin{lstlisting}[language=Python]
+"""
+Table Y: fixed points and Jacobian eigenvalues of the option 2 model with K frozen at chosen ages,
+settling times (1/|lambda|, 3/|lambda|), and the ages where K_s = K_p, S* = P* and S* = 0.
+Output: <RESULTS>/stability/ (stability_by_age.csv, coexistence_table.csv, key_ages.csv).
+
+Run on the averaged table (PowerShell):
+    $env:CF_DATA="processed/clean/pa_sa_fit_dupavg.csv"; $env:CF_RESULTS="results/dupavg"
+    python analysis/stability_by_age.py
+"""
+
+import argparse
+import json
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "model"))
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+from baseline_model import calculate_equilibria, calculate_stability  # noqa: E402
+from fit_utils import RESULTS, load_data  # noqa: E402
+
+DEFAULT_AGES = [0.1, 5, 10, 15, 19.1, 25, 30, 40, 50]
+
+
+def load_params():
+    """Read the K lines and the fitted r and alphas. Returns a dict of plain floats."""
+    lin = json.load(open(os.path.join(RESULTS, "carrying_capacity", "K_by_age.json")))["linear"]
+    fit = json.load(open(os.path.join(RESULTS, "r_refit_coinfected", "params.json")))["full"]
+    return {
+        "Ks0": lin["K_s"]["b0"], "Ks1": lin["K_s"]["b1"],   # K_s(age) = Ks0 + Ks1 * age
+        "Kp0": lin["K_p"]["b0"], "Kp1": lin["K_p"]["b1"],   # K_p(age) = Kp0 + Kp1 * age
+        "r_s": fit["r_s"], "r_p": fit["r_p"],
+        "a_sp": fit["alpha_sp"], "a_ps": fit["alpha_ps"],
+    }
+
+
+def K_at(p, age):
+    """Carrying capacities at one age."""
+    return p["Ks0"] + p["Ks1"] * age, p["Kp0"] + p["Kp1"] * age
+
+
+def classify(eigs, kind):
+    """Name the fixed point type from its two eigenvalues (adds node/focus to baseline_model's label)."""
+    if kind != "Stable":
+        return kind
+    return "stable focus" if np.any(np.abs(np.imag(eigs)) > 1e-12) else "stable node"
+
+
+def key_ages(p):
+    """Ages where K_s = K_p, S* = P*, and S* = 0 (all linear in age, so solved exactly)."""
+    a_sp, a_ps = p["a_sp"], p["a_ps"]
+    k_cross = (p["Ks0"] - p["Kp0"]) / (p["Kp1"] - p["Ks1"])
+    e_cross = (((1 + a_ps) * p["Ks0"] - (1 + a_sp) * p["Kp0"])
+               / ((1 + a_sp) * p["Kp1"] - (1 + a_ps) * p["Ks1"]))
+    s_zero = (p["Ks0"] - a_sp * p["Kp0"]) / (a_sp * p["Kp1"] - p["Ks1"])
+    return k_cross, e_cross, s_zero
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--ages", type=float, nargs="+", default=DEFAULT_AGES, help="ages (years) to analyse")
+    args = ap.parse_args()
+
+    p = load_params()
+    out_dir = os.path.join(RESULTS, "stability")
+    os.makedirs(out_dir, exist_ok=True)
+    print(f"r_s={p['r_s']:.3f}  r_p={p['r_p']:.3f}  a_sp={p['a_sp']:.4f}  a_ps={p['a_ps']:.4f}  "
+          f"(a_sp*a_ps = {p['a_sp'] * p['a_ps']:.3f})")
+
+    rows, table = [], []
+    for age in args.ages:
+        Ks, Kp = K_at(p, age)
+        eqs = calculate_equilibria(Ks, Kp, p["a_sp"], p["a_ps"])
+        for name, label in (("Extinction", "E0"), ("SA-only", "ES"), ("PA-only", "EP"), ("Coexistence", "E*")):
+            S, P = eqs[name]
+            feasible = S >= 0 and P >= 0
+            eigs, kind = calculate_stability(S, P, p["r_s"], p["r_p"], Ks, Kp, p["a_sp"], p["a_ps"])
+            eigs = np.sort_complex(eigs)
+            rows.append({"age": age, "point": label, "S": S, "P": P, "feasible": feasible,
+                         "eig1": eigs[0], "eig2": eigs[1], "type": classify(eigs, kind)})
+            if label == "E*":
+                slow = np.max(np.real(eigs))   # least negative eigenvalue = slowest direction
+                table.append({
+                    "age": age, "K_s": Ks, "K_p": Kp, "S_star": S, "P_star": P,
+                    "PA_share": P / (S + P) if feasible else np.nan,
+                    "eig_fast": np.real(eigs[0]), "eig_slow": slow, "type": classify(eigs, kind),
+                    "settle_63pct_y": 1 / abs(slow) if slow < 0 else np.nan,
+                    "settle_5pct_y": 3 / abs(slow) if slow < 0 else np.nan,
+                })
+
+    st = pd.DataFrame(rows)
+    tab = pd.DataFrame(table)
+    st.to_csv(os.path.join(out_dir, "stability_by_age.csv"), index=False)
+    tab.to_csv(os.path.join(out_dir, "coexistence_table.csv"), index=False)
+
+    k_cross, e_cross, s_zero = key_ages(p)
+    max_age = float(load_data().age_years.max())
+    pd.DataFrame([
+        {"quantity": "K lines cross (K_s = K_p)", "age_years": k_cross},
+        {"quantity": "equilibrium crossover (S* = P*)", "age_years": e_cross},
+        {"quantity": "S* reaches 0 (E* leaves the feasible region)", "age_years": s_zero},
+        {"quantity": "oldest age in the data", "age_years": max_age},
+    ]).to_csv(os.path.join(out_dir, "key_ages.csv"), index=False)
+
+    with pd.option_context("display.float_format", "{:.3f}".format, "display.width", 160):
+        print("\nTable Y: coexistence point E* by age")
+        print(tab.to_string(index=False))
+        print("\nFixed point types by age")
+        print(st.pivot(index="age", columns="point", values="type").to_string())
+    print(f"\nK lines cross at {k_cross:.1f} y; S* = P* at {e_cross:.1f} y; "
+          f"S* = 0 at {s_zero:.1f} y; oldest age in data {max_age:.1f} y")
+    print(f"Saved {out_dir}")
+
+
+if __name__ == "__main__":
+    main()
+\end{lstlisting}
+
+\subsubsection*{\texttt{analysis/simulate\_trajectories.py}}
+\addcontentsline{toc}{subsubsection}{\texttt{analysis/simulate\_trajectories.py}}
+Simulates the fitted model forward from 78 initial conditions at several starting ages; reports the SA-to-PA crossover age and the time to reach equilibrium.
+\\ \textit{Run:} \texttt{python analysis/simulate\_trajectories.py --option 2 --r-source coinfected}
+
+\begin{lstlisting}[language=Python]
+"""
+Simulate the fitted model forward from a grid of initial conditions (12 x 12 grid with S0 + P0 <= 1,
+so 78 runs per start age, not patients) to age 55. Reports the crossover age where P overtakes S
+and stays ahead, and the time to reach equilibrium.
+Output: <RESULTS>/simulations/option<N>_<mode>/
+
+The report's simulation (Section 4.3):
+    CF_RESULTS=results/dupavg python analysis/simulate_trajectories.py --option 2 --r-source coinfected
+Other usage:
+    CF_RESULTS=results/dupavg python analysis/simulate_trajectories.py --option 1 --mode coinfected
+    CF_RESULTS=results/dupavg python analysis/simulate_trajectories.py --option 2 --start-ages 0.1 10 30
+"""
+
+import argparse
+import json
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # CF_Math/
+sys.path.insert(0, os.path.join(ROOT, "model"))
+
+import matplotlib  # noqa: E402
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+from scipy.integrate import solve_ivp  # noqa: E402
+
+from fit_utils import RESULTS  # noqa: E402
+
+END_AGE = 55.0      # every run is integrated to this age (about the oldest age in the data)
+K_FLOOR = 1e-3      # lower limit on K, as in fit_linear_K_age.py
+C = {"S": "#eb6834", "P": "#2a78d6"}
+INK2, GRID, SURF = "#52514e", "#e6e5e0", "#fcfcfb"
+
+
+# ---------------- Parameters ----------------
+def load_params(option, mode, r_source="stretches"):
+    """Return a dict with r_s, r_p and functions Ks(age), Kp(age), alphas(age) -> (a_sp, a_ps).
+    r_source="coinfected" (option 2 only): r and alphas from age_groups/refit_r_coinfected.py."""
+    if option == 1:
+        c = pd.read_csv(os.path.join(RESULTS, "age_groups", "r_shared", "params.csv"))
+        o = c[(c.group == "all") & (c["mode"] == mode)].iloc[0]
+        return {"r_s": o.r_s, "r_p": o.r_p,
+                "Ks": lambda a: o.K_s + 0 * np.asarray(a, float),
+                "Kp": lambda a: o.K_p + 0 * np.asarray(a, float),
+                "alphas": lambda a: (o.alpha_sp, o.alpha_ps),
+                "label": f"Option 1: constant K (K_s={o.K_s:.3f}, K_p={o.K_p:.3f}), "
+                         f"a_sp={o.alpha_sp:.3f}, a_ps={o.alpha_ps:.3f}"}
+    j = json.load(open(os.path.join(RESULTS, "age_groups", "linear_K", "params.json")))
+    (s0, s1), (p0, p1) = j["K_linear"]["K_s"], j["K_linear"]["K_p"]
+    Ks = lambda a: np.maximum(s0 + s1 * np.asarray(a, float), K_FLOOR)
+    Kp = lambda a: np.maximum(p0 + p1 * np.asarray(a, float), K_FLOOR)
+    if option == 2 and r_source == "coinfected":
+        q = json.load(open(os.path.join(RESULTS, "r_refit_coinfected", "params.json")))[mode]
+        return {"r_s": q["r_s"], "r_p": q["r_p"], "Ks": Ks, "Kp": Kp,
+                "alphas": lambda a: (q["alpha_sp"], q["alpha_ps"]),
+                "label": f"Option 2 (r fitted on co-infected trajectories): r_s={q['r_s']:.2f}, r_p={q['r_p']:.2f}, "
+                         f"K_s={s0:.3f}{s1:+.4f}(*@$\cdot$@*)age, K_p={p0:.3f}{p1:+.4f}(*@$\cdot$@*)age, "
+                         f"a_sp={q['alpha_sp']:.3f}, a_ps={q['alpha_ps']:.3f}"}
+    if option == 2:
+        al = j["alphas"][f"constant_all_{mode}"]
+        alphas = lambda a: (al["alpha_sp"], al["alpha_ps"])
+        lab = f"a_sp={al['alpha_sp']:.3f}, a_ps={al['alpha_ps']:.3f}"
+    else:
+        ped, adu = j["alphas"][f"split_pediatric_{mode}"], j["alphas"][f"split_adult_{mode}"]
+        alphas = lambda a: ((ped["alpha_sp"], ped["alpha_ps"]) if a < 18 else (adu["alpha_sp"], adu["alpha_ps"]))
+        lab = (f"pediatric a_sp={ped['alpha_sp']:.3f}, a_ps={ped['alpha_ps']:.3f}; "
+               f"adult a_sp={adu['alpha_sp']:.3f}, a_ps={adu['alpha_ps']:.3f}")
+    return {"r_s": j["r_s"], "r_p": j["r_p"], "Ks": Ks, "Kp": Kp, "alphas": alphas,
+            "label": f"Option {option}: K_s={s0:.3f}{s1:+.4f}(*@$\cdot$@*)age, K_p={p0:.3f}{p1:+.4f}(*@$\cdot$@*)age, {lab}"}
+
+
+# ---------------- Model ----------------
+def rhs(age, y, p):
+    """Right-hand side of the age-dependent LV model; K and alpha are looked up at the current age."""
+    S, P = max(y[0], 0.0), max(y[1], 0.0)
+    a_sp, a_ps = p["alphas"](age)
+    ks, kp = float(p["Ks"](age)), float(p["Kp"](age))
+    return [p["r_s"] * S * (1 - (S + a_sp * P) / ks),
+            p["r_p"] * P * (1 - (P + a_ps * S) / kp)]
+
+
+def equilibrium(ages, p):
+    """Coexistence point at each age, clipped at 0 where it leaves the positive quadrant."""
+    out = []
+    for a in ages:
+        a_sp, a_ps = p["alphas"](a)
+        ks, kp = float(p["Ks"](a)), float(p["Kp"](a))
+        den = 1 - a_sp * a_ps
+        out.append((max((ks - a_sp * kp) / den, 0), max((kp - a_ps * ks) / den, 0)))
+    return np.array(out)
+
+
+def equilibrium_crossover(p):
+    """
+    Ages where the equilibrium switches from SA-dominant to PA-dominant (P* - S* changes from
+    <= 0 to > 0), found on a fine grid (0.001-year steps) up to END_AGE.
+    """
+    ages = np.linspace(0.01, END_AGE, 55001)
+    eq = equilibrium(ages, p)
+    d = eq[:, 1] - eq[:, 0]
+    idx = np.where((d[:-1] <= 0) & (d[1:] > 0))[0]
+    return [float(ages[i + 1]) for i in idx]
+
+
+def run_crossover(t, y):
+    """Age where P overtakes S for the last time (P > S from then to the end); NaN if never."""
+    d = y[1] - y[0]
+    if d[-1] <= 0:
+        return np.nan, "SA-dominant at end"
+    up = np.where((d[:-1] <= 0) & (d[1:] > 0))[0]
+    if len(up) == 0:
+        return np.nan, "PA-dominant throughout"
+    return float(t[up[-1] + 1]), "crossed"
+
+
+def simulate(p, start_age, S0, P0):
+    """Integrate one run from (S0, P0) at start_age to END_AGE with LSODA; returns (ages, [S, P])."""
+    # dense output: fine steps in the first year (fast transient), coarser afterwards
+    t_eval = np.unique(np.r_[start_age + np.geomspace(1e-3, 1, 300) - 1e-3,
+                             np.arange(start_age + 1, END_AGE, 0.01), END_AGE])
+    t_eval = np.clip(t_eval, start_age, END_AGE)
+    t_eval = np.unique(t_eval)
+    sol = solve_ivp(rhs, (start_age, END_AGE), [S0, P0], t_eval=t_eval, args=(p,),
+                    method="LSODA", rtol=1e-6, atol=1e-9)
+    return sol.t, sol.y
+
+
+# ---------------- Plots ----------------
+def style(ax):
+    """Shared plot styling (background, grid, no top/right axis lines)."""
+    ax.set_facecolor(SURF)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.grid(color=GRID, lw=0.8)
+    ax.set_axisbelow(True)
+
+
+SETTLE_TOL = 0.05   # a run counts as "at equilibrium" once S and P both stay within 0.05 of S*, P*
+
+
+def settle_age(r, p):
+    """First age after which both S and P stay within SETTLE_TOL of the moving equilibrium."""
+    eq = equilibrium(r["t"], p)
+    off = (np.abs(r["y"][0] - eq[:, 0]) > SETTLE_TOL) | (np.abs(r["y"][1] - eq[:, 1]) > SETTLE_TOL)
+    if not off.any():
+        return float(r["t"][0])
+    last = int(np.where(off)[0][-1])
+    return float(r["t"][min(last + 1, len(r["t"]) - 1)])
+
+
+def settling_table(runs, p):
+    """For each start age: median, 90th percentile and max years until the runs settle (settle_age)."""
+    rows = []
+    for a0 in sorted({r["start_age"] for r in runs}):
+        yrs = np.array([settle_age(r, p) - a0 for r in runs if r["start_age"] == a0])
+        rows.append({"start_age": a0, "runs": len(yrs), "years_to_settle_median": np.median(yrs),
+                     "years_to_settle_p90": np.quantile(yrs, 0.9), "years_to_settle_max": yrs.max()})
+    return pd.DataFrame(rows)
+
+
+def plot_time(runs, p, start_ages, path, zoom, settle=None):
+    """
+    Figure: S(age) and P(age) for every run, one panel per start age, with the equilibrium path
+    S*(age), P*(age) dashed and the S* = P* age marked. zoom=True shows only the first year
+    after the start; `settle` (from settling_table) adds the median settling time.
+    """
+    n = len(start_ages)
+    ncol = 2 if n == 4 else n
+    nrow = int(np.ceil(n / ncol))
+    fig, axes = plt.subplots(nrow, ncol, figsize=(6.2 * ncol, 4.4 * nrow + 0.6), facecolor=SURF,
+                             sharey=True, squeeze=False)
+    for ax, a0 in zip(axes.flat, start_ages):
+        style(ax)
+        for r in runs:
+            if r["start_age"] != a0:
+                continue
+            ax.plot(r["t"], r["y"][0], color=C["S"], lw=0.7, alpha=0.25)
+            ax.plot(r["t"], r["y"][1], color=C["P"], lw=0.7, alpha=0.25)
+        hi = a0 + 1 if zoom else END_AGE
+        ages = np.linspace(a0, hi, 300)
+        eq = equilibrium(ages, p)
+        ax.plot(ages, eq[:, 0], color=C["S"], lw=2.6, ls="--", label="S* (equilibrium)")
+        ax.plot(ages, eq[:, 1], color=C["P"], lw=2.6, ls="--", label="P* (equilibrium)")
+        for xc in equilibrium_crossover(p):
+            if a0 <= xc <= hi:
+                ax.axvline(xc, color="#111", lw=1, ls=":")
+                if not zoom:
+                    ax.text(xc + 0.6, 0.66, f"S* = P*\n{xc:.1f} y", fontsize=8, va="top", color="#111")
+        if settle is not None and not zoom:
+            row = settle[settle.start_age == a0]
+            if len(row):
+                med, p90 = float(row.years_to_settle_median.iloc[0]), float(row.years_to_settle_p90.iloc[0])
+                ax.axvspan(a0, a0 + med, color="#8a5cd1", alpha=0.10)
+                ax.axvline(a0 + med, color="#8a5cd1", lw=1.4)
+                ax.text(a0 + med + 0.6, 0.97, f"at equilibrium\nafter {med:.1f} y\n(90% of runs\nby {p90:.1f} y)",
+                        fontsize=8, va="top", color="#5b3a99", bbox=dict(facecolor=SURF, edgecolor="none", pad=1.5))
+        ax.set_xlim(a0, hi)
+        ax.set_ylim(0, 1)
+        ax.set_title(f"Start at age {a0:g}", loc="left", fontweight="bold", fontsize=10)
+        ax.set_xlabel("Age (years)", color=INK2)
+    for row in axes:
+        row[0].set_ylabel("Relative abundance", color=INK2)
+    axes[0, 0].plot([], [], color=C["S"], label="S runs")
+    axes[0, 0].plot([], [], color=C["P"], label="P runs")
+    if settle is not None and not zoom:
+        axes[0, 0].plot([], [], color="#8a5cd1", lw=6, alpha=0.25,
+                        label=f"time to reach equilibrium (both within {SETTLE_TOL})")
+    h, l = axes[0, 0].get_legend_handles_labels()
+    fig.legend(h, l, frameon=False, fontsize=8.5, loc="lower center", ncol=len(l))
+    import re
+    params = re.sub(r"^Option \d[^:]*:\s*", "", p["label"])
+    n_runs = sum(1 for r in runs if r["start_age"] == start_ages[0])
+    title = (f"Simulated trajectories from {n_runs} starting points per start age settle onto the age-dependent "
+             f"equilibrium" + ("  (first year after start)" if zoom else "") + "\n" + params)
+    fig.suptitle(title, x=0.01, ha="left", fontsize=10,
+                 color="#111111")
+    fig.tight_layout(rect=(0, 0.045, 1, 0.97))
+    fig.savefig(path, dpi=130, facecolor=SURF)
+    plt.close(fig)
+
+
+def plot_phase(runs, p, path):
+    """Figure: every run in the (P, S) plane coloured by age, with the moving equilibrium path."""
+    fig, ax = plt.subplots(figsize=(7, 6.4), facecolor=SURF)
+    style(ax)
+    norm = plt.Normalize(0, END_AGE)
+    for r in runs:
+        ax.scatter(r["y"][1][::5], r["y"][0][::5], c=r["t"][::5], cmap="viridis", norm=norm, s=1.5, alpha=0.35)
+        ax.plot(r["y"][1][0], r["y"][0][0], "o", ms=2.5, mfc="none", mec=INK2, alpha=0.5)
+    ages = np.linspace(0.05, END_AGE, 400)
+    eq = equilibrium(ages, p)
+    ax.plot(eq[:, 1], eq[:, 0], color="#111", lw=2.2, label="equilibrium path (age 0 (*@$\rightarrow$@*) 55)")
+    ax.annotate("age 0", (eq[0, 1], eq[0, 0]), xytext=(6, 6), textcoords="offset points", fontsize=8)
+    ax.annotate(f"age {END_AGE:g}", (eq[-1, 1], eq[-1, 0]), xytext=(6, 6), textcoords="offset points", fontsize=8)
+    ax.plot([0, 1], [1, 0], color=GRID, lw=1, ls=":")          # S + P = 1
+    sm = plt.cm.ScalarMappable(cmap="viridis", norm=norm)
+    fig.colorbar(sm, ax=ax, label="Age (years)")
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.set_xlabel("P (Pseudomonas)", color=INK2)
+    ax.set_ylabel("S (Staphylococcus)", color=INK2)
+    ax.set_title("Trajectories in the S(*@--@*)P plane (open circles = starting points)", loc="left",
+                 fontweight="bold", fontsize=10)
+    ax.legend(frameon=False, fontsize=8, loc="upper right")
+    fig.text(0.01, 0.005, p["label"], fontsize=7.5, color=INK2)
+    fig.tight_layout()
+    fig.savefig(path, dpi=130, facecolor=SURF)
+    plt.close(fig)
+
+
+def main():
+    """Load parameters, run the grid of simulations, then save settling times, crossovers and figures."""
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--option", type=int, choices=[1, 2, 3], default=2)
+    ap.add_argument("--mode", choices=["full", "coinfected"], default="full")
+    ap.add_argument("--r-source", choices=["stretches", "coinfected"], default="stretches",
+                    help="option 2: r from single-species stretches (original) or refitted on co-infected trajectories")
+    ap.add_argument("--start-ages", type=float, nargs="+", default=[0.1, 1, 2, 5, 10, 15, 20, 25, 30])
+    ap.add_argument("--n-grid", type=int, default=12,
+                    help="grid points per axis for S0 and P0 between 0.01 and 0.95 (pairs with S0 + P0 <= 1)")
+    ap.add_argument("--plot-ages", type=float, nargs="+", default=[0.1, 5, 15, 25],
+                    help="start ages shown in the time-series panels")
+    args = ap.parse_args()
+
+    p = load_params(args.option, args.mode, args.r_source)
+    print(p["label"])
+    runs, rows = [], []
+    # Every start age gets the same grid of starting abundances (only pairs with S0 + P0 <= 1,
+    # since relative abundances can't add up to more than 1).
+    grid = np.linspace(0.01, 0.95, args.n_grid)
+    for a0 in args.start_ages:
+        for S0 in grid:
+            for P0 in grid:
+                if S0 + P0 > 1:
+                    continue
+                t, y = simulate(p, a0, S0, P0)
+                rid = len(runs)
+                runs.append({"start_age": a0, "S0": S0, "P0": P0, "t": t, "y": y})
+                rows.append(pd.DataFrame({"run": rid, "start_age": a0, "S0": S0, "P0": P0,
+                                          "age": t, "S": y[0], "P": y[1]}))
+    out = os.path.join(RESULTS, "simulations", f"option{args.option}_{args.mode}"
+                       + ("_rrefit" if args.r_source == "coinfected" else ""))
+    os.makedirs(out, exist_ok=True)
+    pd.concat(rows).to_csv(os.path.join(out, "trajectories.csv"), index=False)
+    shown = [a for a in args.plot_ages if a in args.start_ages]
+    settle = settling_table(runs, p)
+    settle.to_csv(os.path.join(out, "settling.csv"), index=False)
+    print(f"Years to get within {SETTLE_TOL} of the equilibrium (S and P) and stay there:")
+    print(settle.to_string(index=False, float_format=lambda x: f"{x:.2f}"))
+    plot_time(runs, p, shown, os.path.join(out, "timeseries.png"), zoom=False, settle=settle)
+    plot_time(runs, p, shown, os.path.join(out, "first_year.png"), zoom=True)
+    plot_phase(runs, p, os.path.join(out, "phase_plane.png"))
+
+    # ---- crossovers: when (if ever) each run becomes PA-dominant for good ----
+    cx = []
+    for i, r in enumerate(runs):
+        age, kind = run_crossover(r["t"], r["y"])
+        cx.append({"run": i, "start_age": r["start_age"], "S0": r["S0"], "P0": r["P0"], "crossover_age": age,
+                   "outcome": kind, "S_end": r["y"][0][-1], "P_end": r["y"][1][-1]})
+    cx = pd.DataFrame(cx)
+    cx.to_csv(os.path.join(out, "crossovers.csv"), index=False)
+    eqx = equilibrium_crossover(p)
+    summ = cx.groupby("start_age").agg(runs=("run", "size"),
+                                       crossed=("outcome", lambda v: int((v == "crossed").sum())),
+                                       PA_throughout=("outcome", lambda v: int((v == "PA-dominant throughout").sum())),
+                                       SA_at_end=("outcome", lambda v: int((v == "SA-dominant at end").sum())),
+                                       crossover_median=("crossover_age", "median"),
+                                       crossover_min=("crossover_age", "min"),
+                                       crossover_max=("crossover_age", "max"))
+    summ.to_csv(os.path.join(out, "crossover_summary.csv"))
+    print(f"equilibrium crossover (S* = P*): {', '.join(f'{x:.2f}' for x in eqx) or 'none'}")
+    print(summ.to_string(float_format=lambda x: f"{x:.2f}"))
+    fig, ax = plt.subplots(figsize=(8, 4), facecolor=SURF)
+    style(ax)
+    v = cx.crossover_age.dropna()
+    if len(v):
+        ax.hist(v, bins=np.arange(0, END_AGE + 0.25, 0.25), color=C["P"], alpha=0.8)
+    for xc in eqx:
+        ax.axvline(xc, color="#111", ls="--", lw=1.5, label=f"S* = P* at {xc:.1f} y")
+    ax.set_xlabel("Age at which P overtakes S for good (years)", color=INK2)
+    ax.set_ylabel("Runs", color=INK2)
+    ax.set_title(f"Crossover ages over {len(cx)} runs ({int(v.size)} crossed; "
+                 f"{int((cx.outcome == 'PA-dominant throughout').sum())} PA-dominant from the start; "
+                 f"{int((cx.outcome == 'SA-dominant at end').sum())} SA at 55)", loc="left", fontsize=9.5,
+                 fontweight="bold")
+    if eqx:
+        ax.legend(frameon=False, fontsize=8)
+    fig.tight_layout()
+    fig.savefig(os.path.join(out, "crossover_hist.png"), dpi=130, facecolor=SURF)
+    plt.close(fig)
+    print(f"{len(runs)} runs saved to {out}")
+
+
+if __name__ == "__main__":
+    main()
+\end{lstlisting}
+
+\subsubsection*{\texttt{analysis/pa\_share\_by\_band.py}}
+\addcontentsline{toc}{subsubsection}{\texttt{analysis/pa\_share\_by\_band.py}}
+Observed and predicted PA share $P/(S+P)$ in each age band, with and without competition (Table Z).
+\\ \textit{Run:} \texttt{python analysis/pa\_share\_by\_band.py}
+
+\begin{lstlisting}[language=Python]
+"""
+Table Z: mean PA share D = P/(S+P) per age band (<1, 1-18, 18-30, 30+), observed vs the model's
+D* = P*/(S*+P*) at each sample's age, and with alphas = 0 (K only). Samples with S + P > 0.02.
+Output: <RESULTS>/pa_share/band_pa_share.csv
+
+Run on the averaged table (PowerShell):
+    $env:CF_DATA="processed/clean/pa_sa_fit_dupavg.csv"; $env:CF_RESULTS="results/dupavg"
+    python analysis/pa_share_by_band.py
+"""
+
+import json
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for sub in ("model", "age_groups", "growth_rates"):
+    sys.path.insert(0, os.path.join(ROOT, sub))
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+from fit_utils import RESULTS, load_data  # noqa: E402
+from fit_linear_K_age import Kage, equilibrium  # noqa: E402
+
+BANDS = [0, 1, 18, 30, np.inf]                 # band edges in years, [lo, hi)
+BAND_LABELS = ["<1", "1-18", "18-30", "30+"]
+
+
+def main():
+    df = load_data()
+    K = Kage()                                 # K_s(age), K_p(age)
+    fit = json.load(open(os.path.join(RESULTS, "r_refit_coinfected", "params.json")))["full"]
+    a_sp, a_ps = fit["alpha_sp"], fit["alpha_ps"]
+
+    # Samples with SA or PA present and a non-negligible total.
+    d = df[df.state.isin(["PA", "SA", "both"]) & (df.S + df.P > 0.02)].copy()
+    age = d.age_years.to_numpy()
+    d["observed_D"] = d.P / (d.S + d.P)
+
+    # Model share at each sample's age. E* is clipped at 0 in case it leaves the positive quadrant.
+    s_star, p_star = equilibrium(age, a_sp, a_ps, K)
+    s_star, p_star = np.maximum(s_star, 0), np.maximum(p_star, 0)
+    d["option2"] = p_star / (s_star + p_star)
+
+    # Same with no competition (alphas = 0): the equilibrium is just (K_s, K_p).
+    d["K_only"] = K.Kp(age) / (K.Ks(age) + K.Kp(age))
+
+    d["band"] = pd.cut(d.age_years, BANDS, right=False, labels=BAND_LABELS)
+    table = (d.groupby("band", observed=True)
+              .agg(n=("observed_D", "size"), observed_D=("observed_D", "mean"),
+                   option2=("option2", "mean"), K_only=("K_only", "mean"))
+              .reset_index())
+
+    out_dir = os.path.join(RESULTS, "pa_share")
+    os.makedirs(out_dir, exist_ok=True)
+    table.to_csv(os.path.join(out_dir, "band_pa_share.csv"), index=False)
+    print(f"alpha_sp = {a_sp:.4f}, alpha_ps = {a_ps:.4f}; {len(d)} samples\n")
+    print(table.to_string(index=False, float_format=lambda x: f"{x:.2f}"))
+    print(f"\nSaved {out_dir}")
+
+
+if __name__ == "__main__":
+    main()
+\end{lstlisting}
+
+\clearpage
+\subsection*{Part 2: Supporting code (data processing and figures)}
+\addcontentsline{toc}{subsection}{Part 2: Supporting code (data processing and figures)}
+Programs that turn the raw sequencing reads into the data table, and programs that draw the figures. They involve no parameter fitting and are included for completeness. \texttt{poster\_option2.py} also computes the dominance accuracy, Spearman trend and $R^2$ values.
+
+\subsection{Programs: Data pipeline: raw sequencing reads to the model table}
+\label{sec:app-pipeline}
+
+\subsubsection*{\texttt{data\_prep/fetch\_cf\_data.py}}
+\addcontentsline{toc}{subsubsection}{\texttt{data\_prep/fetch\_cf\_data.py}}
+Downloads the run lists, sample metadata and FASTQ read files for each BioProject from ENA/NCBI, plus the paper supplements that hold clinical data not deposited with the reads. Every download is checked against its MD5 checksum.
+\\ \textit{Run:} \texttt{python data\_prep/fetch\_cf\_data.py}
+
+\begin{lstlisting}[language=Python]
+"""
+Download run lists, sample metadata and raw 16S FASTQ files from ENA/NCBI for each CF dataset
+(PRJNA638906, PRJEB36034, PRJNA423040, PRJNA1019921, PRJNA1080555, PRJNA594304, PRJNA1119982),
+plus clinical tables from paper supplements. Files are md5-checked; finished files are skipped on re-run.
+Output: data/<PROJ>/metadata/ and data/<PROJ>/raw/.
+
+Usage:
+  python fetch_cf_data.py --metadata-only            # step 1: metadata only
+  python fetch_cf_data.py --skip PRJNA1019921        # step 2: FASTQs for the smaller sets
+  python fetch_cf_data.py --only PRJNA1019921        # step 3: the 22 GB infant set
+"""
+import argparse, csv, hashlib, io, time, zipfile
+import urllib.request, urllib.error
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+import pandas as pd
+
+ENA_RUNS = ("https://www.ebi.ac.uk/ena/portal/api/filereport?accession={acc}&result=read_run"
+            "&fields=run_accession,sample_accession,secondary_sample_accession,sample_alias,sample_title,"
+            "library_layout,instrument_model,read_count,base_count,fastq_bytes,fastq_md5,fastq_ftp&format=tsv")
+ENA_XML = "https://www.ebi.ac.uk/ena/browser/api/xml/{acc}"
+NCBI_BIOSAMPLE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=biosample&id={ids}"
+EPMC_SUPP = "https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/supplementaryFiles"
+
+DATASETS = {
+    "PRJNA638906":  {"attrs": "ncbi", "pmcid": None},           # supplement has no per-sample table
+    "PRJEB36034":   {"attrs": "ena",  "pmcid": "PMC7311317"},
+    "PRJNA423040":  {"attrs": "ncbi", "pmcid": None},
+    "PRJNA1019921": {"attrs": "ncbi", "pmcid": "PMC11585651"},
+    # found 2026-11-25 by sweeping CF BioSamples with an age attribute (stool runs excluded via
+    # metadata/excluded_runs.txt)
+    "PRJNA1080555": {"attrs": "ncbi", "pmcid": None},           # IMMProveCF: throat/sputum, 6-56 y, ETI trial
+    "PRJNA594304":  {"attrs": "ncbi", "pmcid": None},           # sputum, 6-57 y, 59 patients
+    "PRJNA1119982": {"attrs": "ncbi", "pmcid": None},           # OrkambiKIDS: throat/sputum, 5-12 y
+}
+
+
+# ---------------------------------------------------------------- HTTP helpers
+def get(url, tries=4, timeout=120):
+    """Download a URL and return its bytes, retrying with growing waits (3, 6, 12 s) on network errors."""
+    for i in range(tries):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "cf-pa-sa-fetch/1.0"})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read()
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            if i == tries - 1:
+                raise
+            wait = 2 ** i * 3
+            print(f"    retry {i+1} in {wait}s ({e})")
+            time.sleep(wait)
+
+
+# ---------------------------------------------------------------- parsers (pure, unit-tested)
+def parse_runs_tsv(text):
+    """Parse ENA's run report (one row per sequencing run); add lists of FASTQ URLs and their MD5 checksums."""
+    rows = list(csv.DictReader(io.StringIO(text), delimiter="\t"))
+    for r in rows:
+        r["urls"] = ["https://" + u for u in r["fastq_ftp"].split(";") if u]
+        r["md5s"] = [m for m in r["fastq_md5"].split(";") if m]
+    return rows
+
+
+def parse_ena_sample_xml(xml_bytes):
+    """Flatten one ENA sample XML record into a dict (accession, alias, title, and every depositor attribute)."""
+    root = ET.fromstring(xml_bytes)
+    out = {}
+    for s in root.iter("SAMPLE"):
+        out["sample_accession"] = s.get("accession")
+        out["sample_alias"] = s.get("alias")
+        t = s.find("TITLE")
+        out["sample_title"] = t.text if t is not None else ""
+        for a in s.iter("SAMPLE_ATTRIBUTE"):
+            tag, val = a.findtext("TAG"), a.findtext("VALUE")
+            if tag and not tag.startswith("ENA-"):
+                out[tag] = val
+    return out
+
+
+def parse_ncbi_biosamples(xml_bytes):
+    """Flatten an NCBI BioSample XML batch into a list of dicts, one per sample."""
+    root = ET.fromstring(xml_bytes)
+    out = []
+    for b in root.iter("BioSample"):
+        o = {"sample_accession": b.get("accession")}
+        for i in b.iter("Id"):
+            if i.get("db_label") == "Sample name":
+                o["sample_name"] = i.text
+        for a in b.iter("Attribute"):
+            o[a.get("attribute_name")] = a.text
+        out.append(o)
+    return out
+
+
+def read_single_column_csv_sheet(xlsx_bytes):
+    """Steinberg Supp Data 1 stores a whole CSV inside column A of one sheet."""
+    raw = pd.read_excel(io.BytesIO(xlsx_bytes), header=None, dtype=str)
+    text = "\n".join(raw.iloc[:, 0].dropna().tolist())
+    return pd.read_csv(io.StringIO(text))
+
+
+def md5sum(path, chunk=1 << 20):
+    """MD5 checksum of a file, read in 1 MB chunks; used to confirm each download is complete and intact."""
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(chunk), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+# ---------------------------------------------------------------- metadata steps
+def fetch_runs(acc, mdir):
+    """Get the list of sequencing runs for a BioProject from ENA; save runs.tsv and return the parsed rows."""
+    text = get(ENA_RUNS.format(acc=acc)).decode()
+    (mdir / "runs.tsv").write_text(text, encoding="utf-8")
+    rows = parse_runs_tsv(text)
+    gb = sum(int(b or 0) for r in rows for b in r["fastq_bytes"].split(";")) / 1e9
+    print(f"  {len(rows)} runs, {gb:.2f} GB of FASTQ")
+    return rows
+
+
+def fetch_attrs(acc, kind, rows, mdir):
+    """
+    Get the sample metadata (age, CF status, sample type, ...) for every sample in `rows`,
+    from ENA (kind = "ena", one request per sample, 8 in parallel) or NCBI BioSample (batches of 150).
+    Saves sample_attrs.csv and warns about any samples that could not be fetched.
+    """
+    samples = sorted({r["sample_accession"] for r in rows})
+    recs = []
+    if kind == "ena":
+        def one(s):
+            try:
+                return parse_ena_sample_xml(get(ENA_XML.format(acc=s)))
+            except Exception as e:  # keep going; the gap is visible in sample_attrs.csv
+                return {"sample_accession": s, "fetch_error": str(e)}
+        with ThreadPoolExecutor(8) as ex:
+            futs = [ex.submit(one, s) for s in samples]
+            for i, f in enumerate(as_completed(futs), 1):
+                recs.append(f.result())
+                if i % 100 == 0:
+                    print(f"    {i}/{len(samples)} sample records")
+    else:  # NCBI eutils: batches of 150, <=3 requests/s without an API key
+        for i in range(0, len(samples), 150):
+            recs += parse_ncbi_biosamples(get(NCBI_BIOSAMPLE.format(ids=",".join(samples[i:i+150]))))
+            time.sleep(0.5)
+    df = pd.DataFrame(recs)
+    missing = set(samples) - set(df.get("sample_accession", []))
+    failed = int(df["fetch_error"].notna().sum()) if "fetch_error" in df else 0
+    if missing or failed:
+        print(f"  WARNING: {len(missing)} samples not returned, {failed} lookups failed; re-run to retry")
+    df.to_csv(mdir / "sample_attrs.csv", index=False)
+    print(f"  {len(df)} sample records, {df.shape[1]} attribute columns")
+    return df
+
+
+def fetch_supplement(pmcid, sdir):
+    """Download a paper's supplementary files from Europe PMC as a zip (opened in memory)."""
+    sdir.mkdir(parents=True, exist_ok=True)
+    z = zipfile.ZipFile(io.BytesIO(get(EPMC_SUPP.format(pmcid=pmcid), timeout=600)))
+    return z
+
+
+def supp_PRJEB36034(z, sdir):
+    """Raghuvanshi Data Set S1: Sheet 1 patients, Sheet 2 daily clinical log, Sheet 7 sample->day."""
+    b = z.read("mSystems.00292-20-sd001.xlsx")
+    (sdir / "DataSetS1.xlsx").write_bytes(b)
+    x = pd.read_excel(io.BytesIO(b), sheet_name=None, header=0)
+    names = list(x)
+    patients = x[names[0]].iloc[:6, 1:12]                    # first block = 6 patients
+    daily = x[names[1]].iloc[:, :9].dropna(subset=["Patient"])  # primary block only (cols A-I)
+    samples = x[names[6]]
+    patients.to_csv(sdir / "patients.csv", index=False)
+    daily.to_csv(sdir / "daily_clinical_log.csv", index=False)
+    samples.to_csv(sdir / "sample_to_day.csv", index=False)
+    return samples, daily
+
+
+def supp_PRJNA1019921(z, sdir):
+    """Steinberg Supp Data 1: per-sample subject, CF/control, week, family-level abundances."""
+    b = z.read("43856_2024_616_MOESM4_ESM.xlsx")
+    (sdir / "SupplementaryData1.xlsx").write_bytes(b)
+    d = read_single_column_csv_sheet(b)
+    d.to_csv(sdir / "sample_metadata_family_abundance.csv", index=False)
+    return d
+
+
+def merge(acc, rows, attrs, mdir, extra=None):
+    """
+    Join run list + sample metadata (+ the paper's supplement for PRJEB36034 / PRJNA1019921, which
+    holds the clinical information not deposited with the reads) into merged.csv, one row per run.
+    Stops with an error if a join would duplicate runs.
+    """
+    runs = pd.DataFrame(rows).drop(columns=["urls", "md5s"])
+    attrs = attrs.drop_duplicates("sample_accession")
+    m = runs.merge(attrs, on="sample_accession", how="left", suffixes=("", "_attr"))
+    if acc == "PRJEB36034" and extra is not None:
+        samples, daily = extra
+        s = samples.rename(columns={"Sample_ID": "sample_title", "# of reads": "paper_read_count"})
+        m = m.merge(s[["sample_title", "paper_read_count"]], on="sample_title", how="left")
+        daily = daily.rename(columns={"Patient": "deidentified_patient_number", "NormDay": "norm_day_clin"})
+        m["norm_day_num"] = pd.to_numeric(m.get("norm_day"), errors="coerce")
+        daily["norm_day_clin"] = pd.to_numeric(daily["norm_day_clin"], errors="coerce")
+        # The published log lists CF318 day 140 twice (day 139 is missing). Collapse to one row per
+        # patient-day so a merge can never duplicate a sequencing run; distinct values are joined with "; ".
+        key = ["deidentified_patient_number", "norm_day_clin"]
+        # Known typo: CF318 day 140 appears twice and day 139 is absent; days 137-142 are all
+        # identical (stable, no therapy change), so the first copy is day 139.
+        i = daily.index[(daily.deidentified_patient_number == "CF318") & (daily.norm_day_clin == 140)]
+        if len(i) == 2 and not ((daily.deidentified_patient_number == "CF318") & (daily.norm_day_clin == 139)).any():
+            daily.loc[i[0], "norm_day_clin"] = 139
+            print("  note: relabeled duplicated CF318 day 140 row as day 139 (typo in Data Set S1)")
+        n_dup = daily.duplicated(key).sum()
+        if n_dup:
+            print(f"  note: {n_dup} duplicated patient-day row(s) in the clinical log, collapsed")
+            daily = daily.groupby(key, as_index=False).agg(
+                lambda s: "; ".join(dict.fromkeys(s.dropna().astype(str))) or None)
+        m = m.merge(daily, left_on=["deidentified_patient_number", "norm_day_num"],
+                    right_on=["deidentified_patient_number", "norm_day_clin"], how="left")
+        m["is_blank"] = m["sample_title"].str.contains("BLANK", case=False, na=False)
+    if acc == "PRJNA1019921" and extra is not None:
+        d = extra
+        # SRA sample_number = subject uid, sample_order = visit; supplement uses "<uid>-<NN>"
+        m["Subject"] = m["sample_number"].astype(str) + "-" + \
+            pd.to_numeric(m["sample_order"], errors="coerce").astype("Int64").astype(str).str.zfill(2)
+        m = m.merge(d, on="Subject", how="left")
+        hit = m["CF"].notna().mean()
+        print(f"  joined supplement to {hit:.0%} of runs" + ("" if hit > 0.8 else
+              "  <-- low match rate: check the Subject ID format before relying on CF/week columns"))
+    if len(m) != len(runs):
+        raise RuntimeError(f"{acc}: merge produced {len(m)} rows for {len(runs)} runs (duplicate join keys)")
+    m.to_csv(mdir / "merged.csv", index=False)
+    print(f"  merged.csv: {m.shape[0]} rows x {m.shape[1]} cols (one per run)")
+
+
+# ---------------------------------------------------------------- FASTQ download
+def download_one(url, md5, dest):
+    """
+    Download one FASTQ to `dest` via a temporary .part file, check its MD5, then rename it.
+    Returns "skip" if a correct copy already exists, "ok" on success, or "FAIL <reason>" after 4 tries.
+    """
+    if dest.exists() and md5sum(dest) == md5:
+        return "skip"
+    part = dest.with_suffix(dest.suffix + ".part")
+    for attempt in range(4):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "cf-pa-sa-fetch/1.0"})
+            with urllib.request.urlopen(req, timeout=300) as r, open(part, "wb") as f:
+                while True:
+                    b = r.read(1 << 20)
+                    if not b:
+                        break
+                    f.write(b)
+            if md5sum(part) != md5:
+                raise IOError("md5 mismatch")
+            part.replace(dest)
+            return "ok"
+        except Exception as e:
+            if attempt == 3:
+                return f"FAIL {e}"
+            time.sleep(5 * (attempt + 1))
+
+
+def download_fastqs(rows, rdir, workers):
+    """Download every FASTQ for these runs in parallel; failures are listed in FAILED.txt for a re-run."""
+    rdir.mkdir(parents=True, exist_ok=True)
+    jobs = [(u, m, rdir / u.rsplit("/", 1)[1]) for r in rows for u, m in zip(r["urls"], r["md5s"])]
+    print(f"  {len(jobs)} files -> {rdir}")
+    counts, fails = {"ok": 0, "skip": 0}, []
+    with ThreadPoolExecutor(workers) as ex:
+        futs = {ex.submit(download_one, *j): j for j in jobs}
+        for i, f in enumerate(as_completed(futs), 1):
+            res = f.result()
+            if res in counts:
+                counts[res] += 1
+            else:
+                fails.append((futs[f][2].name, res))
+            if i % 50 == 0 or i == len(jobs):
+                print(f"    {i}/{len(jobs)}  new={counts['ok']} skipped={counts['skip']} failed={len(fails)}")
+    if fails:
+        (rdir / "FAILED.txt").write_text("\n".join(f"{n}\t{e}" for n, e in fails))
+        print(f"  {len(fails)} failures listed in FAILED.txt; re-run to retry them")
+
+
+# ---------------------------------------------------------------- main
+def main():
+    """For each BioProject: fetch run list and metadata, merge them, then (unless --metadata-only) the reads."""
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default=str(Path(__file__).resolve().parent.parent / "data"))
+    ap.add_argument("--only", nargs="*", help="BioProjects to process")
+    ap.add_argument("--skip", nargs="*", default=[])
+    ap.add_argument("--metadata-only", action="store_true")
+    ap.add_argument("--workers", type=int, default=6, help="parallel downloads")
+    a = ap.parse_args()
+
+    todo = [p for p in (a.only or DATASETS) if p not in a.skip]
+    for acc in todo:
+        cfg = DATASETS[acc]
+        print(f"\n=== {acc}")
+        mdir = Path(a.out) / acc / "metadata"
+        mdir.mkdir(parents=True, exist_ok=True)
+        rows = fetch_runs(acc, mdir)
+        attrs = fetch_attrs(acc, cfg["attrs"], rows, mdir)
+        extra = None
+        if cfg["pmcid"]:
+            sdir = mdir / "supplement"
+            z = fetch_supplement(cfg["pmcid"], sdir)
+            extra = supp_PRJEB36034(z, sdir) if acc == "PRJEB36034" else supp_PRJNA1019921(z, sdir)
+        merge(acc, rows, attrs, mdir, extra)
+        if not a.metadata_only:
+            # runs listed in metadata/excluded_runs.txt (e.g. stool samples) are never downloaded
+            ex = mdir / "excluded_runs.txt"
+            skip = ({ln.split()[0] for ln in ex.read_text().splitlines()
+                     if ln.strip() and not ln.startswith("#")} if ex.exists() else set())
+            if skip:
+                print(f"  skipping {len(skip)} runs listed in excluded_runs.txt")
+            download_fastqs([r for r in rows if r["run_accession"] not in skip],
+                            Path(a.out) / acc / "raw", a.workers)
+    print("\nDone.")
+
+
+if __name__ == "__main__":
+    main()
+\end{lstlisting}
+
+\subsubsection*{\texttt{processing/config.py}}
+\addcontentsline{toc}{subsubsection}{\texttt{processing/config.py}}
+Settings for each dataset (read layout, primers, amplicon length) and shared paths, used by the other pipeline steps.
+
+\begin{lstlisting}[language=Python]
+"""
+Per-dataset processing settings. Every value here comes from inspecting the real downloaded reads
+(read structure, primer positions, quality by position); see the comments.
+"""
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent          # CF_Math/
+DATA = ROOT / "data"
+OUT = ROOT / "processed"
+REF = OUT / "ref"
+
+SILVA = {
+    "silva_nr99_v138.2_toGenus_trainset.fa.gz": "1764e2a36b4500ccb1c7d5261948a414",
+    "silva_v138.2_assignSpecies.fa.gz": "62fd939bd1aa9832d2089847f9f0b87d",
+}
+SILVA_URL = "https://zenodo.org/records/14169026/files/{name}?download=1"
+
+DATASETS = {
+    # O'Connor 2021: pediatric BAL, V1-V2 27F/338R, MiSeq 2x250.
+    # Each SRA file = mate block A then mate block B (pairs by position, verified); which block is
+    # forward varies per file. ~10 nt linker precedes each primer. Quality >= Q36 to ~240 nt.
+    # After trimming linker+primer reads are ~220 nt; amplicon ~290-330 nt -> 200+190 overlaps 60-100.
+    "PRJNA638906": dict(
+        prep="stacked_pairs", mode="paired",
+        fwd_primer="AGAGTTTGATCMTGGCTCAG", rev_primer="TGCTGCCTCCCGTAGGAGT",
+        truncLen=[200, 190], maxEE=[2, 2], minOverlap=12,
+        is454=False, binned=False, tryRC=False, sample_type="BAL"),
+
+    # Raghuvanshi 2020: adult daily sputum, V4 EMP protocol, single-end 151 nt, no primers in reads,
+    # Q38 through 150 nt (99% of reads reach 150).
+    "PRJEB36034": dict(
+        prep="none", mode="single",
+        truncLen=[145], maxEE=[2], minOverlap=None,
+        is454=False, binned=False, tryRC=False, sample_type="sputum"),
+
+    # Carmody 2018: sputum ages 6-54, V3-V5, Roche 454. Every read starts with 926R (reverse
+    # orientation), so the primer is trimmed and taxonomy uses tryRC. ~10% of reads are <30 nt junk.
+    # Post-primer quality: Q33 at 300, Q32 at 350, Q24 at 400; 77% of reads reach 350 nt.
+    "PRJNA423040": dict(
+        prep="trim_single", mode="single",
+        fwd_primer="CCGTCAATTCMTTTRAGT", min_len=300,
+        truncLen=[350], maxEE=[2], minOverlap=None,
+        is454=True, binned=False, tryRC=True, sample_type="sputum"),
+
+    # Steinberg 2024: infant nasal swabs, V3-V4. Actually NovaSeq (headers A00917/A01050) with
+    # binned qualities {2,11,25,37}; reads pre-trimmed to 227/224 nt, primers already removed.
+    # Amplicon ~425 nt -> ~25 nt overlap with no truncation, so truncLen = 0.
+    "PRJNA1019921": dict(
+        prep="none", mode="paired",
+        truncLen=[0, 0], maxEE=[2, 2], minOverlap=12,
+        is454=False, binned=True, tryRC=False, sample_type="nasal",
+        # merged V3-V4 amplicons are 404-430 nt (read-weighted p5-p99); 1.8% of reads are <380 nt
+        # off-target products, mostly unclassifiable below kingdom
+        asv_len=[380, 440]),
+
+    # ---- added 2026-11-25 (inspected 3 runs each from the archive) ----
+    # IMMProveCF (Germany): throat swabs + sputum, ages 6-56, ~2-year follow-up on ETI. V4 515F/806R
+    # (805R variant), MiSeq 2x251, primers present at the 5' end of both mates (R1 515F, R2 806R).
+    # Reads are pre-trimmed (35-251 nt). Insert after primers ~253 nt, so 200 + 150 overlaps ~97.
+    # R2 quality falls to Q26-33 by 250; R1 stays ~Q37. Stool + healthy runs excluded (metadata).
+    "PRJNA1080555": dict(
+        prep="trim_paired", mode="paired",
+        fwd_primer="GTGYCAGCMGCCGCGGTAA", rev_primer="GGACTACHVGGGTWTCTAAT", min_len=150,
+        truncLen=[200, 150], maxEE=[2, 2], minOverlap=12,
+        is454=False, binned=False, tryRC=False, sample_type="throat/sputum"),
+
+    # Michigan sputum cohort, ages 6-57, 59 patients. V4, MiSeq 2x250, primers already removed
+    # (R1 starts TACG.AGG, R2 starts CCTGTT). R1 drops to Q14-26 at 220 in weaker runs, R2 to Q25 at
+    # 200, so 200 + 150 (insert ~253, overlap ~97). Water/reagent blanks = negative controls;
+    # 17 mock communities are dropped but NOT used as negatives (they contain Pseudomonas/Staph).
+    "PRJNA594304": dict(
+        prep="none", mode="paired",
+        truncLen=[200, 150], maxEE=[2, 2], minOverlap=12,
+        is454=False, binned=False, tryRC=False, sample_type="sputum"),
+
+    # OrkambiKIDS (same lab and MiSeq runs as PRJNA1080555): throat swabs + sputum, ages 5-12,
+    # 8 children, ~2 years each. Same V4 515F/806R design and settings. Stool runs excluded.
+    "PRJNA1119982": dict(
+        prep="trim_paired", mode="paired",
+        fwd_primer="GTGYCAGCMGCCGCGGTAA", rev_primer="GGACTACHVGGGTWTCTAAT", min_len=150,
+        truncLen=[200, 150], maxEE=[2, 2], minOverlap=12,
+        is454=False, binned=False, tryRC=False, sample_type="throat/sputum"),
+}
+
+
+def excluded_runs(acc):
+    """Runs listed in data/<ACC>/metadata/excluded_runs.txt (first column), e.g. broken at the archive."""
+    f = DATA / acc / "metadata" / "excluded_runs.txt"
+    if not f.exists():
+        return set()
+    return {ln.split()[0] for ln in f.read_text().splitlines() if ln.strip() and not ln.startswith("#")}
+
+
+def run_files(acc):
+    """{run: [fastq file names]} from the ENA manifest, minus excluded runs."""
+    import csv
+    skip = excluded_runs(acc)
+    with open(DATA / acc / "metadata" / "runs.tsv", newline="") as f:
+        return {r["run_accession"]: [u.rsplit("/", 1)[1] for u in r["fastq_ftp"].split(";") if u]
+                for r in csv.DictReader(f, delimiter="\t") if r["run_accession"] not in skip}
+
+
+def download_complete(acc):
+    """True when every file of every non-excluded run is present and no download is in progress."""
+    raw = DATA / acc / "raw"
+    if not raw.exists():
+        return False
+    skip = excluded_runs(acc)
+    for p in raw.glob("*.part"):
+        if p.name.split("_")[0].split(".")[0] not in skip:
+            return False                      # a non-excluded file is still downloading
+    failed = raw / "FAILED.txt"
+    if failed.exists():
+        bad = {ln.split("\t")[0].split("_")[0].split(".")[0] for ln in failed.read_text().splitlines() if ln.strip()}
+        if bad - skip:
+            return False                      # failures that are not excluded: re-run the download
+    return all((raw / n).exists() for files in run_files(acc).values() for n in files)
+\end{lstlisting}
+
+\subsubsection*{\texttt{processing/01\_prep\_reads.py}}
+\addcontentsline{toc}{subsubsection}{\texttt{processing/01\_prep\_reads.py}}
+Run once per dataset (\texttt{<ACC>} is its BioProject accession). Removes the PCR primers from the reads (cutadapt) and writes the file list that DADA2 reads.
+\\ \textit{Run:} \texttt{python processing/01\_prep\_reads.py <ACC>}
+
+\begin{lstlisting}[language=Python]
+"""
+Step 1: trim primers with cutadapt so reads are ready for DADA2; writes processed/<ACC>/manifest.tsv
+and params.json. The read layout (stacked pairs, single, paired, or none) is set per dataset in config.py.
+
+Usage: python 01_prep_reads.py <ACC> [--threads N]
+"""
+import argparse, csv, gzip, json, os, re, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from config import DATA, OUT, DATASETS, run_files, excluded_runs  # noqa: E402
+
+# IUPAC degenerate-base codes used in primer sequences, as regular-expression character classes.
+DEG = {'M': '[AC]', 'R': '[AG]', 'Y': '[CT]', 'W': '[AT]', 'S': '[CG]', 'K': '[GT]', 'N': '.',
+       'V': '[ACG]', 'H': '[ACT]', 'D': '[AGT]', 'B': '[CGT]'}
+
+
+def primer_regex(p):
+    """Turn a primer sequence with degenerate bases (e.g. "GTGYCAGC") into a regex that matches any variant."""
+    return re.compile(''.join(DEG.get(c, c) for c in p))
+
+
+def read_fastq(path):
+    """Stream a gzipped FASTQ file, yielding (header, sequence, quality) for each read (4 lines per read)."""
+    with gzip.open(path, "rt") as h:
+        while True:
+            hd = h.readline()
+            if not hd:
+                return
+            s, _, q = h.readline().rstrip(), h.readline(), h.readline().rstrip()
+            yield hd, s, q
+
+
+def split_stacked(src, dst_f, dst_r, fwd_primer, run):
+    """Write forward/reverse mates from a file holding block A then block B. Returns (n_pairs, fwd_block)."""
+    # pass 1: count reads (streaming, so memory stays flat no matter how many run in parallel)
+    n = sum(1 for _ in read_fastq(src))
+    if n % 2:
+        raise ValueError(f"{src.name}: odd number of reads ({n}); not a stacked pair file")
+    half = n // 2
+    rx = primer_regex(fwd_primer)
+    probe = min(500, half)
+    # pass 2: write block A and block B to temporaries, counting forward-primer hits at the start of each
+    tmp_a, tmp_b = Path(str(dst_f) + ".A.gz"), Path(str(dst_f) + ".B.gz")
+    hits = [0, 0]
+    with gzip.open(tmp_a, "wt", compresslevel=1) as fa, gzip.open(tmp_b, "wt", compresslevel=1) as fb:
+        for i, (_, s, q) in enumerate(read_fastq(src)):
+            blk = 0 if i < half else 1
+            j = i if blk == 0 else i - half
+            if j < probe and rx.search(s[:45]):
+                hits[blk] += 1
+            (fa if blk == 0 else fb).write(f"@x\n{s}\n+\n{q}\n")
+    if max(hits) < 0.5 * probe:
+        tmp_a.unlink(); tmp_b.unlink()
+        raise ValueError(f"{src.name}: forward primer not found in either block ({hits[0]}, {hits[1]} of {probe})")
+    fwd, rev = (tmp_a, tmp_b) if hits[0] >= hits[1] else (tmp_b, tmp_a)
+    # pass 3: pair by position and give mates a shared ID (cutadapt checks that mate names match)
+    with gzip.open(dst_f, "wt", compresslevel=3) as fo, gzip.open(dst_r, "wt", compresslevel=3) as ro:
+        for i, ((_, s1, q1), (_, s2, q2)) in enumerate(zip(read_fastq(fwd), read_fastq(rev)), 1):
+            fo.write(f"@{run}.{i}/1\n{s1}\n+\n{q1}\n")
+            ro.write(f"@{run}.{i}/2\n{s2}\n+\n{q2}\n")
+    tmp_a.unlink(); tmp_b.unlink()
+    return half, ("A" if fwd == tmp_a else "B")
+
+
+def cutadapt(args, log):
+    """Run the cutadapt primer-trimming tool with these arguments; save its report to `log`, stop on error."""
+    r = subprocess.run(["cutadapt", *args], capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError(f"cutadapt failed: {r.stderr[-800:]}")
+    Path(log).write_text(r.stdout + r.stderr)
+
+
+def runs_for(acc):
+    """The runs to process for a dataset (excluded_runs.txt entries, e.g. stool samples, are left out)."""
+    skip = excluded_runs(acc)
+    if skip:
+        print(f"[{acc}] excluding {len(skip)} runs listed in excluded_runs.txt")
+    return list(run_files(acc))
+
+
+def main():
+    """Prepare every run of one dataset with the method set in config.py, then write the DADA2 manifest."""
+    ap = argparse.ArgumentParser()
+    ap.add_argument("acc", choices=DATASETS)
+    ap.add_argument("--threads", type=int, default=os.cpu_count() or 4)
+    a = ap.parse_args()
+    cfg, acc = DATASETS[a.acc], a.acc
+    raw, out = DATA / acc / "raw", OUT / acc
+    reads = out / "reads"
+    reads.mkdir(parents=True, exist_ok=True)
+    (out / "params.json").write_text(json.dumps(cfg, indent=1))
+    done = out / ".prep.done"
+    if done.exists():
+        print(f"[{acc}] prep already done")
+        return
+
+    runs = runs_for(acc)
+    rows = []
+    if cfg["prep"] == "stacked_pairs":
+        def one(run):
+            f_out, r_out = reads / f"{run}_R1.fq.gz", reads / f"{run}_R2.fq.gz"
+            if f_out.exists() and r_out.exists():
+                return run, f_out, r_out, "skip"
+            tmp_f, tmp_r = reads / f"{run}_split_R1.fq.gz", reads / f"{run}_split_R2.fq.gz"
+            n, blk = split_stacked(raw / f"{run}.fastq.gz", tmp_f, tmp_r, cfg["fwd_primer"], run)
+            cutadapt(["-g", cfg["fwd_primer"], "-G", cfg["rev_primer"], "--discard-untrimmed", "-j", "1",
+                      "-o", str(f_out) + ".tmp.gz", "-p", str(r_out) + ".tmp.gz", str(tmp_f), str(tmp_r)],
+                     reads / f"{run}.cutadapt.log")
+            os.replace(str(f_out) + ".tmp.gz", f_out)
+            os.replace(str(r_out) + ".tmp.gz", r_out)
+            tmp_f.unlink(); tmp_r.unlink()
+            return run, f_out, r_out, f"{n} pairs, forward block {blk}"
+        with ThreadPoolExecutor(a.threads) as ex:
+            for i, (run, f, r, msg) in enumerate(ex.map(one, runs), 1):
+                rows.append((run, f, r))
+                if i % 20 == 0 or i == len(runs):
+                    print(f"[{acc}] split+trim {i}/{len(runs)}  ({run}: {msg})")
+
+    elif cfg["prep"] == "trim_single":
+        def one(run):
+            o = reads / f"{run}.fq.gz"
+            if not o.exists():
+                # paired runs used single-end (cfg read="R1") are stored as <run>_1.fastq.gz
+                src = raw / (f"{run}_1.fastq.gz" if cfg.get("read") == "R1" else f"{run}.fastq.gz")
+                extra = ["-a", cfg["adapter"]] if cfg.get("adapter") else []   # 3' adapter (dimers)
+                cutadapt(["-g", cfg["fwd_primer"], *extra, "--discard-untrimmed", "-m", str(cfg["min_len"]),
+                          "-j", "1", "-o", str(o) + ".tmp.gz", str(src)],
+                         reads / f"{run}.cutadapt.log")
+                os.replace(str(o) + ".tmp.gz", o)
+            return run, o, ""
+        with ThreadPoolExecutor(a.threads) as ex:
+            for i, row in enumerate(ex.map(one, runs), 1):
+                rows.append(row)
+                if i % 50 == 0 or i == len(runs):
+                    print(f"[{acc}] trim {i}/{len(runs)}")
+
+    elif cfg["prep"] == "trim_paired":
+        # standard paired files with the primer at the 5' end of each mate: trim both, keep pairs
+        # where both primers were found and both mates are still >= min_len
+        def one(run):
+            f_out, r_out = reads / f"{run}_R1.fq.gz", reads / f"{run}_R2.fq.gz"
+            if not (f_out.exists() and r_out.exists()):
+                cutadapt(["-g", cfg["fwd_primer"], "-G", cfg["rev_primer"], "--discard-untrimmed",
+                          "-m", str(cfg["min_len"]), "-j", "1",
+                          "-o", str(f_out) + ".tmp.gz", "-p", str(r_out) + ".tmp.gz",
+                          str(raw / f"{run}_1.fastq.gz"), str(raw / f"{run}_2.fastq.gz")],
+                         reads / f"{run}.cutadapt.log")
+                os.replace(str(f_out) + ".tmp.gz", f_out)
+                os.replace(str(r_out) + ".tmp.gz", r_out)
+            return run, f_out, r_out
+        with ThreadPoolExecutor(a.threads) as ex:
+            for i, row in enumerate(ex.map(one, runs), 1):
+                rows.append(row)
+                if i % 50 == 0 or i == len(runs):
+                    print(f"[{acc}] trim {i}/{len(runs)}")
+
+    else:  # reads used as downloaded
+        for run in runs:
+            if cfg["mode"] == "paired":
+                rows.append((run, raw / f"{run}_1.fastq.gz", raw / f"{run}_2.fastq.gz"))
+            else:
+                rows.append((run, raw / f"{run}.fastq.gz", ""))
+
+    missing = [r for r in rows if not Path(r[1]).exists() or (r[2] and not Path(r[2]).exists())]
+    if missing:
+        raise SystemExit(f"[{acc}] {len(missing)} input files missing, e.g. {missing[0]}")
+    with open(out / "manifest.tsv", "w", newline="") as f:
+        w = csv.writer(f, delimiter="\t")
+        w.writerow(["sample", "fwd", "rev"])
+        w.writerows((r, str(fw), str(rv)) for r, fw, rv in rows)
+    done.touch()
+    print(f"[{acc}] manifest.tsv: {len(rows)} samples")
+
+
+if __name__ == "__main__":
+    main()
+\end{lstlisting}
+
+\subsubsection*{\texttt{processing/02\_dada2.R}}
+\addcontentsline{toc}{subsubsection}{\texttt{processing/02\_dada2.R}}
+Quality filtering, error-model denoising and chimera removal with DADA2, giving exact amplicon sequence variants (ASVs) per sample, then genus/species assignment against SILVA 138.2.
+\\ \textit{Run:} \texttt{Rscript processing/02\_dada2.R processed/<ACC> processed/ref}
+
+\begin{lstlisting}[language=R]
+# Step 2: DADA2 -> ASV table + SILVA 138.2 taxonomy for one dataset.
+# Usage: Rscript 02_dada2.R <processed/ACC dir> <ref dir>
+# Reads params.json + manifest.tsv written by 01_prep_reads.py. Each stage saves an .rds checkpoint,
+# so an interrupted run resumes at the last finished stage.
+
+suppressPackageStartupMessages({ library(dada2); library(jsonlite) })
+args   <- commandArgs(trailingOnly = TRUE)
+outdir <- args[1]; refdir <- args[2]
+p      <- fromJSON(file.path(outdir, "params.json"))
+man    <- read.delim(file.path(outdir, "manifest.tsv"), stringsAsFactors = FALSE, colClasses = "character")
+paired <- p$mode == "paired"
+ck     <- function(name) file.path(outdir, paste0(name, ".rds"))
+say    <- function(...) cat(format(Sys.time(), "%H:%M:%S"), basename(outdir), ..., "\n")
+set.seed(100)
+# filterAndTrim and removeBimeraDenovo fork one process per worker, each holding its own copy of the
+# data; with 16 workers the 1,564-sample infant set ran out of memory. Cap forked workers (default 4).
+# learnErrors/dada use threads inside one process, so they still use every core.
+nfork <- as.integer(Sys.getenv("CF16S_FORK_WORKERS", "4"))
+
+dada_extra <- if (isTRUE(p$is454)) list(HOMOPOLYMER_GAP_PENALTY = -1, BAND_SIZE = 32) else list()
+
+# Error model for binned qualities (NovaSeq: Q 2/11/25/37). Standard loess fit, then forced to be
+# non-increasing in quality; without this DADA2's default fit is unreliable on 4 quality levels.
+binnedErrfun <- function(trans) {
+  qq  <- as.numeric(colnames(trans))
+  est <- matrix(0, nrow = 0, ncol = length(qq))
+  for (nti in c("A", "C", "G", "T")) for (ntj in c("A", "C", "G", "T")) if (nti != ntj) {
+    errs <- trans[paste0(nti, "2", ntj), ]
+    tot  <- colSums(trans[paste0(nti, "2", c("A", "C", "G", "T")), ])
+    df   <- data.frame(q = qq, rlogp = log10((errs + 1) / tot), w = log10(tot))[tot > 0, ]
+    fit  <- loess(rlogp ~ q, df, weights = w, span = 2, degree = if (nrow(df) < 6) 1 else 2)
+    pred <- predict(fit, qq)
+    ok   <- which(!is.na(pred))
+    pred[seq_along(pred) > max(ok)] <- pred[[max(ok)]]
+    pred[seq_along(pred) < min(ok)] <- pred[[min(ok)]]
+    est  <- rbind(est, 10^pred)
+  }
+  est[est > 0.25] <- 0.25; est[est < 1e-7] <- 1e-7
+  est <- t(apply(est, 1, function(x) { for (i in seq_along(x)[-1]) x[i] <- min(x[i], x[i - 1]); x }))
+  err <- rbind(1 - colSums(est[1:3, ]), est[1:3, ],
+               est[4, ], 1 - colSums(est[4:6, ]), est[5:6, ],
+               est[7:8, ], 1 - colSums(est[7:9, ]), est[9, ],
+               est[10:12, ], 1 - colSums(est[10:12, ]))
+  rownames(err) <- paste0(rep(c("A", "C", "G", "T"), each = 4), "2", c("A", "C", "G", "T"))
+  colnames(err) <- colnames(trans)
+  err
+}
+errfun <- if (isTRUE(p$binned)) binnedErrfun else loessErrfun
+
+# ---- 1. filter + trim ---------------------------------------------------------------------------
+fdir  <- file.path(outdir, "filtered"); dir.create(fdir, showWarnings = FALSE)
+filtF <- file.path(fdir, paste0(man$sample, "_F.fq.gz"))
+filtR <- file.path(fdir, paste0(man$sample, "_R.fq.gz"))
+if (!file.exists(ck("filter"))) {
+  say("filtering", nrow(man), "samples")
+  out <- if (paired) {
+    filterAndTrim(man$fwd, filtF, man$rev, filtR, truncLen = p$truncLen, maxEE = p$maxEE,
+                  maxN = 0, truncQ = 2, rm.phix = TRUE, compress = TRUE, multithread = nfork)
+  } else {
+    filterAndTrim(man$fwd, filtF, truncLen = p$truncLen[1], maxEE = p$maxEE[1],
+                  maxN = 0, truncQ = 2, rm.phix = TRUE, compress = TRUE, multithread = nfork)
+  }
+  rownames(out) <- man$sample
+  saveRDS(out, ck("filter"))
+}
+out  <- readRDS(ck("filter"))
+keep <- file.exists(filtF) & (!paired | file.exists(filtR)) & out[, 2] > 0
+say("kept", sum(keep), "of", length(keep), "samples after filtering; median reads in/out:",
+    median(out[, 1]), "/", median(out[, 2]))
+smp <- man$sample[keep]; filtF <- filtF[keep]; filtR <- filtR[keep]
+names(filtF) <- smp; names(filtR) <- smp
+
+# ---- 2. error models ----------------------------------------------------------------------------
+if (!file.exists(ck("err"))) {
+  say("learning error rates")
+  learn <- function(f) do.call(learnErrors, c(list(f, multithread = TRUE, randomize = TRUE,
+                               errorEstimationFunction = errfun), dada_extra))
+  errs <- list(F = learn(filtF), R = if (paired) learn(filtR) else NULL)
+  saveRDS(errs, ck("err"))
+  pdf(file.path(outdir, "error_profiles.pdf")); print(plotErrors(errs$F, nominalQ = TRUE))
+  if (paired) print(plotErrors(errs$R, nominalQ = TRUE)); invisible(dev.off())
+}
+errs <- readRDS(ck("err"))
+
+# ---- 3. denoise (pseudo-pooling helps detect low-abundance taxa such as minority SA) -------------
+if (!file.exists(ck("dada"))) {
+  say("denoising")
+  dd <- function(f, e) do.call(dada, c(list(f, err = e, pool = "pseudo", multithread = TRUE), dada_extra))
+  ddF <- dd(filtF, errs$F); if (length(smp) == 1) ddF <- setNames(list(ddF), smp)
+  ddR <- NULL
+  if (paired) { ddR <- dd(filtR, errs$R); if (length(smp) == 1) ddR <- setNames(list(ddR), smp) }
+  saveRDS(list(F = ddF, R = ddR), ck("dada"))
+  rm(ddF, ddR); invisible(gc())
+}
+
+# ---- 4. merge, sequence table, chimeras -----------------------------------------------------------
+# Memory-lean: the denoising results are loaded only if this stage still has to run, samples are merged
+# one at a time, and each sample's denoising objects are freed right after it is merged. (Merging all
+# 1,564 infant samples in one call ran out of memory.)
+if (!file.exists(ck("seqtab"))) {
+  say("merging / removing chimeras")
+  dds  <- readRDS(ck("dada"))
+  getN <- function(x) sum(getUniques(x))
+  nF <- sapply(dds$F, getN)
+  nR <- if (paired) sapply(dds$R, getN) else NULL
+  if (paired) {
+    mg <- vector("list", length(smp)); names(mg) <- smp
+    for (k in seq_along(smp)) {
+      m <- mergePairs(dds$F[[k]], filtF[[k]], dds$R[[k]], filtR[[k]], minOverlap = p$minOverlap)
+      mg[[k]] <- m[, c("sequence", "abundance")]
+      dds$F[k] <- list(NULL); dds$R[k] <- list(NULL)          # free as we go (keeps list length)
+      if (k %% 100 == 0) { invisible(gc()); say("  merged", k, "of", length(smp)) }
+    }
+    rm(dds); invisible(gc())
+    nM <- sapply(mg, function(x) sum(x$abundance))
+    st <- makeSequenceTable(mg); rm(mg); invisible(gc())
+  } else {
+    st <- makeSequenceTable(dds$F); rm(dds); invisible(gc())
+    nM <- NULL
+  }
+  rownames(st) <- smp
+  say("sequence table:", nrow(st), "samples x", ncol(st), "sequences; removing chimeras")
+  nochim <- removeBimeraDenovo(st, method = "consensus", multithread = nfork)
+  track <- data.frame(sample = man$sample, input = out[, 1], filtered = out[, 2],
+                      denoisedF = NA, denoisedR = NA, merged = NA, nonchim = NA)
+  i <- match(smp, track$sample)
+  track$denoisedF[i] <- nF
+  if (paired) { track$denoisedR[i] <- nR; track$merged[i] <- nM }
+  track$nonchim[i] <- rowSums(nochim)
+  write.csv(track, file.path(outdir, "read_tracking.csv"), row.names = FALSE)
+  say("chimeras removed:", round(100 * (1 - sum(nochim) / sum(st)), 1), "% of reads;",
+      ncol(nochim), "ASVs")
+  saveRDS(nochim, ck("seqtab"))
+}
+nochim <- readRDS(ck("seqtab"))
+
+# ---- 5. taxonomy -------------------------------------------------------------------------------
+# Chunked: DADA2 builds a k-mer table for every query sequence at once, so 130k infant ASVs in one
+# call ran out of memory. Chunks of 10,000 keep memory at the level the smaller datasets used, and
+# each chunk is saved, so an interruption loses at most one chunk.
+if (!file.exists(ck("taxa"))) {
+  tryRC  <- isTRUE(p$tryRC)
+  seqs   <- colnames(nochim)
+  csize  <- as.integer(Sys.getenv("CF16S_TAX_CHUNK", "10000"))
+  chunks <- split(seqs, ceiling(seq_along(seqs) / csize))
+  tdir   <- file.path(outdir, "taxa_chunks"); dir.create(tdir, showWarnings = FALSE)
+  cf     <- function(j) file.path(tdir, sprintf("chunk_%03d_of_%03d.rds", j, length(chunks)))
+  say("assigning taxonomy (SILVA 138.2):", length(seqs), "ASVs in", length(chunks), "chunk(s)")
+  for (j in seq_along(chunks)) {
+    if (file.exists(cf(j))) next
+    tx <- assignTaxonomy(chunks[[j]], file.path(refdir, "silva_nr99_v138.2_toGenus_trainset.fa.gz"),
+                         multithread = TRUE, tryRC = tryRC)
+    tx <- addSpecies(tx, file.path(refdir, "silva_v138.2_assignSpecies.fa.gz"),
+                     allowMultiple = TRUE, tryRC = tryRC)
+    saveRDS(tx, cf(j)); rm(tx); invisible(gc())
+    say("  taxonomy chunk", j, "of", length(chunks), "done")
+  }
+  tax <- do.call(rbind, lapply(seq_along(chunks), function(j) readRDS(cf(j))))
+  stopifnot(nrow(tax) == length(seqs), all(rownames(tax) == seqs))
+  saveRDS(tax, ck("taxa"))
+}
+tax <- readRDS(ck("taxa"))
+
+# ---- 6. plain-text outputs ----------------------------------------------------------------------
+# Counts are written in long format (sample, asv, count; non-zero entries only). A wide table would
+# be 1,564 x 130,627 columns for the infant set.
+ids <- paste0("ASV", seq_len(ncol(nochim)))
+nz  <- which(nochim > 0, arr.ind = TRUE)
+long <- data.frame(sample = rownames(nochim)[nz[, 1]], asv = ids[nz[, 2]], count = nochim[nz])
+write.csv(long, gzfile(file.path(outdir, "asv_counts_long.csv.gz")), row.names = FALSE)
+rm(long, nz); invisible(gc())
+taxdf <- data.frame(asv = ids, sequence = colnames(nochim), tax[colnames(nochim), , drop = FALSE],
+                    row.names = NULL, check.names = FALSE)
+write.csv(taxdf, file.path(outdir, "asv_taxonomy.csv"), row.names = FALSE)
+file.create(file.path(outdir, ".dada2.done"))
+say("done:", nrow(nochim), "samples x", ncol(nochim), "ASVs")
+\end{lstlisting}
+
+\subsubsection*{\texttt{processing/03\_pa\_sa\_tables.py}}
+\addcontentsline{toc}{subsubsection}{\texttt{processing/03\_pa\_sa\_tables.py}}
+Computes each sample's relative abundance of \textit{Pseudomonas} and \textit{Staphylococcus} (target reads divided by bacterial reads, after removing contaminants found in negative controls), joins it to the metadata, and puts all datasets in one common table.
+\\ \textit{Run:} \texttt{python processing/03\_pa\_sa\_tables.py}
+
+\begin{lstlisting}[language=Python]
+"""
+Step 3: Pseudomonas and Staphylococcus relative abundance per sample, joined to the metadata.
+Abundance = genus reads / bacterial reads; contaminants found in negative controls are removed first.
+Genus level is used for the model because short reads often can't resolve species.
+Output: processed/<ACC>/pa_sa_by_sample.csv and processed/pa_sa_combined.csv (all datasets).
+
+Usage: python 03_pa_sa_tables.py [ACC ...]      (no args: every dataset with finished DADA2 output)
+"""
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from config import DATA, OUT, DATASETS  # noqa: E402
+
+
+def negative_control_runs(acc):
+    """Runs the depositors labelled as negative controls / extraction blanks."""
+    m = pd.read_csv(DATA / acc / "metadata" / "merged.csv", low_memory=False)
+    if acc == "PRJEB36034":
+        return set(m.run_accession[m.get("is_blank", pd.Series(False, index=m.index)).fillna(False).astype(bool)])
+    if acc == "PRJNA1019921":
+        return set(m.run_accession[m.isolation_source.eq("Negative control")])
+    if acc == "PRJNA594304":           # water + reagent blanks (mock communities are NOT negatives)
+        return set(m.run_accession[m.env_medium.isin(["water", "laboratory reagents"])])
+    return set()
+
+
+def ages_from_visits(subject, age_int, dates):
+    """Sample-level age (years) when only whole-year ages are reported, using exact visit dates.
+    Per subject, the age at the first visit a0 must satisfy floor(a0 + t_i) == age_i at every visit
+    (t_i = years since first visit); take the middle of that feasible interval. If no a0 fits every
+    visit (an enrolment age repeated for > 1 year, or inconsistent entries such as 7, 7, 6), use the
+    median of age_i - t_i, + 0.5: the best single fit, within a year of every reported age."""
+    df = pd.DataFrame({"s": subject.values, "a": pd.to_numeric(age_int, errors="coerce").values,
+                       "d": pd.to_datetime(dates, errors="coerce").values}, index=subject.index)
+    out = pd.Series(np.nan, index=subject.index)
+    for _, g in df.groupby("s"):
+        g = g.dropna(subset=["a", "d"])
+        if g.empty:
+            continue
+        t = (g.d - g.d.min()).dt.days / 365.25
+        lo, hi = (g.a - t).max(), (g.a + 1 - t).min()
+        a0 = (lo + hi) / 2 if lo < hi else (g.a - t).median() + 0.5
+        out[g.index] = a0 + t
+    return out
+
+
+def log_hyper_upper(a, n_c, K, N):
+    """log P(X >= a), X ~ Hypergeometric(N total, K present, n_c drawn) = one-sided Fisher exact test."""
+    lc = lambda n, k: math.lgamma(n + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1)
+    terms = [lc(K, x) + lc(N - K, n_c - x) - lc(N, n_c) for x in range(a, min(K, n_c) + 1)]
+    mx = max(terms)
+    return mx + math.log(sum(math.exp(t - mx) for t in terms))
+
+
+def find_contaminants(long, neg, threshold=0.1):
+    """Flag contaminant ASVs using the negative controls. Two complementary rules:
+      prevalence  present in a larger share of controls than of samples, one-sided Fisher p < 0.1
+                  (decontam prevalence method, Davis et al. 2018, default threshold)
+      abundance   present in >= half the controls AND a larger mean relative abundance in controls than
+                  in samples. Catches contaminants found in nearly every sample (e.g. Ralstonia, a kit
+                  reagent contaminant), which the prevalence test cannot flag because they are ubiquitous.
+                  (decontam's frequency method would need DNA concentrations, which were not deposited.)"""
+    long = long[long["count"] > 0]
+    is_neg = long["sample"].isin(neg)
+    n_c = long.loc[is_neg, "sample"].nunique()
+    n_s = long.loc[~is_neg, "sample"].nunique()
+    if n_c == 0:
+        return pd.DataFrame(columns=["asv"])
+    pres = long[["sample", "asv"]].drop_duplicates()
+    a = pres[pres["sample"].isin(neg)].groupby("asv").size()
+    b = pres[~pres["sample"].isin(neg)].groupby("asv").size()
+    rel = long.assign(rel=long["count"] / long.groupby("sample")["count"].transform("sum"))
+    mean_c = rel[is_neg].groupby("asv")["rel"].sum() / n_c          # mean over ALL controls (absent = 0)
+    mean_s = rel[~is_neg].groupby("asv")["rel"].sum() / n_s
+    rows = []
+    for asv, ac in a.items():
+        bc = int(b.get(asv, 0))
+        p = 1.0
+        if ac / n_c > bc / max(n_s, 1):
+            p = math.exp(log_hyper_upper(int(ac), n_c, int(ac) + bc, n_c + n_s))
+        mc, ms = float(mean_c.get(asv, 0)), float(mean_s.get(asv, 0))
+        by_prev = p < threshold
+        by_abund = ac >= n_c / 2 and mc > ms
+        if by_prev or by_abund:
+            rule = "prevalence+abundance" if by_prev and by_abund else ("prevalence" if by_prev else "abundance")
+            rows.append((asv, rule, int(ac), n_c, bc, n_s, p, mc, ms))
+    return pd.DataFrame(rows, columns=["asv", "rule", "in_controls", "n_controls", "in_samples", "n_samples",
+                                       "p_value", "mean_rel_controls", "mean_rel_samples"])
+
+
+def abundance(acc):
+    """
+    Per-sample read counts and relative abundances for one dataset, from its DADA2 output.
+    Relative abundance = target reads / bacterial reads (after the filters below), computed at
+    species level (pa_species, sa_species) and genus level (pseudomonas_genus, staph_genus).
+    The model uses the genus columns. Returns one row per run.
+    """
+    d = OUT / acc
+    tax = pd.read_csv(d / "asv_taxonomy.csv", index_col="asv")
+    long_f = d / "asv_counts_long.csv.gz"
+    if long_f.exists():                       # sample, asv, count (non-zero only)
+        long = pd.read_csv(long_f)
+    else:                                     # older wide output: samples x ASVs
+        wide = pd.read_csv(d / "asv_counts.csv", index_col="sample")
+        long = wide.rename_axis(columns="asv").stack().rename("count").reset_index()
+        long = long[long["count"] > 0]
+    raw_total = long.groupby("sample")["count"].sum()
+    # Denominator = bacterial reads only: Kingdom Bacteria with an assigned phylum, minus chloroplasts and
+    # mitochondria (plant / human organelle 16S), and within the expected amplicon length where set in
+    # config (removes off-target PCR products). Same filters the infant-set authors applied.
+    keep = (tax.Kingdom.eq("Bacteria") & tax.Phylum.notna() &
+            tax.Order.ne("Chloroplast") & tax.Family.ne("Mitochondria"))
+    win = DATASETS[acc].get("asv_len")
+    if win:
+        keep &= tax.sequence.str.len().between(win[0], win[1])
+    # Remove contaminants identified from the negative controls (datasets that deposited controls);
+    # see find_contaminants. The flagged list is written to contaminants.csv for inspection.
+    neg = negative_control_runs(acc)
+    cont = find_contaminants(long[long.asv.isin(keep.index[keep])], neg) if neg else pd.DataFrame(columns=["asv"])
+    if len(cont):
+        cont = cont.join(tax[["Genus", "Species"]], on="asv")
+        cont.to_csv(d / "contaminants.csv", index=False)
+        keep &= ~tax.index.isin(cont.asv)
+    long = long[long.asv.isin(keep.index[keep])]
+    total = long.groupby("sample")["count"].sum().reindex(raw_total.index, fill_value=0)
+    print(f"[{acc}] denominator keeps {total.sum() / raw_total.sum():.1%} of reads (bacterial"
+          f"{', %s-%s nt' % tuple(win) if win else ''}"
+          f"{', minus %d contaminant ASVs from %d negative controls' % (len(cont), len(neg)) if neg else ''})")
+    genus = tax["Genus"].fillna("")
+    species = tax["Species"].fillna("")
+    # addSpecies(allowMultiple=TRUE) gives "a/b/c" when a sequence matches several species exactly.
+    # Count a read as PA / SA only when EVERY species in its label belongs to the target group, so an
+    # ambiguous label such as "aureus/epidermidis/..." is NOT counted as S. aureus.
+    #   PA group: aeruginosa only.   SA group: S. aureus complex (aureus + argenteus, schweitzeri,
+    #   simiae: near-identical relatives that are rare in people). "phage" entries are ignored.
+    def only(labels, allowed, required):
+        """True where a species label contains `required` and nothing outside `allowed`."""
+        def ok(s):
+            parts = {x for x in s.split("/") if x and x != "phage"}
+            return bool(parts) and required in parts and parts <= allowed
+        return labels.map(ok)
+    sel = {
+        "pa_species": (genus == "Pseudomonas") & only(species, {"aeruginosa"}, "aeruginosa"),
+        "sa_species": (genus == "Staphylococcus") &
+                      only(species, {"aureus", "argenteus", "schweitzeri", "simiae"}, "aureus"),
+        "pseudomonas_genus": genus == "Pseudomonas",
+        "staph_genus": genus == "Staphylococcus",
+    }
+    ab = pd.DataFrame({"raw_reads": raw_total, "total_reads": total})
+    for k, m in sel.items():
+        hit = long[long["asv"].isin(m.index[m.values])]
+        ab[f"{k}_reads"] = hit.groupby("sample")["count"].sum().reindex(total.index, fill_value=0)
+        ab[f"{k}_rel"] = ab[f"{k}_reads"] / total.where(total > 0)
+    ab.index.name = "run_accession"
+    return ab
+
+
+def per_dataset(acc):
+    """Join one dataset's abundances to its metadata and read-tracking table; save pa_sa_by_sample.csv."""
+    ab = abundance(acc)
+    meta = pd.read_csv(DATA / acc / "metadata" / "merged.csv", low_memory=False)
+    track = pd.read_csv(OUT / acc / "read_tracking.csv").rename(columns={"sample": "run_accession"})
+    m = meta.merge(track, on="run_accession", how="left").merge(ab, on="run_accession", how="left")
+    m.to_csv(OUT / acc / "pa_sa_by_sample.csv", index=False)
+    n = m.total_reads.notna().sum()
+    print(f"[{acc}] {n} samples with ASV counts; PA species detected in "
+          f"{(m.pa_species_reads > 0).sum()}, SA species in {(m.sa_species_reads > 0).sum()}")
+    return m
+
+
+# ---- harmonize to one schema ---------------------------------------------------------------------
+COLS = ["dataset", "run_accession", "subject", "age_years", "day", "sample_type", "cf_status",
+        "clinical_state", "is_negative_control", "total_reads",
+        "pa_species_rel", "sa_species_rel", "pseudomonas_genus_rel", "staph_genus_rel"]
+
+
+def harmonize(acc, m):
+    """
+    Put one dataset into the common schema COLS. Each study stores subject, age, CF status and
+    controls differently, so each gets its own branch; sample-level age is built from the
+    enrolment age plus study day / visit date where a study only gives one age per patient.
+    """
+    h = pd.DataFrame({"dataset": acc, "run_accession": m.run_accession,
+                      "sample_type": DATASETS[acc]["sample_type"]})
+    for c in ["total_reads", "pa_species_rel", "sa_species_rel", "pseudomonas_genus_rel", "staph_genus_rel"]:
+        h[c] = m[c]
+    if acc == "PRJNA638906":           # no public clinical key: age / CF status unknown
+        h["subject"] = m.sample_alias
+        h["cf_status"] = "unknown"
+        h["is_negative_control"] = False
+    elif acc == "PRJEB36034":
+        pts = pd.read_csv(DATA / acc / "metadata" / "supplement" / "patients.csv")
+        age0 = dict(zip(pts.Patient, pd.to_numeric(pts.Age, errors="coerce")))
+        h["subject"] = m.deidentified_patient_number
+        h["day"] = pd.to_numeric(m.norm_day, errors="coerce")
+        # paper reports one age per patient (at enrolment); add study day for sample-level age
+        h["age_years"] = m.deidentified_patient_number.map(age0) + \
+            pd.to_numeric(m.norm_day, errors="coerce") / 365.25
+        h["clinical_state"] = m.Patient_status_14d21d.map({"S": "stable", "Ex": "exacerbation", "Tr": "treatment"})
+        h["is_negative_control"] = m.is_blank.fillna(False).astype(bool) | \
+            ~m.sample_title.fillna("").str.contains("sputum")
+        h["cf_status"] = m.deidentified_patient_number.map(lambda s: "nonCF" if s == "nonCF1" else "CF")
+        h.loc[h.is_negative_control, ["cf_status", "subject"]] = ["control", None]
+    elif acc == "PRJNA423040":
+        h["subject"] = m.isolate.astype(str)
+        h["age_years"] = pd.to_numeric(m.host_age, errors="coerce")
+        h["cf_status"] = "CF"
+        h["clinical_state"] = m.host_clinical_state.map(
+            {"B": "baseline", "E": "exacerbation", "T": "treatment", "R": "recovery"})
+        h["is_negative_control"] = False
+    elif acc == "PRJNA1019921":
+        h["subject"] = m.uid.astype("Int64").astype(str).where(m.uid.notna(), m.sample_number.astype(str))
+        h["day"] = pd.to_numeric(m.ns_week, errors="coerce") * 7
+        h["age_years"] = pd.to_numeric(m.ns_week, errors="coerce") * 7 / 365.25
+        h["cf_status"] = m.CF.map({"CF": "CF", "Controls": "nonCF"}).fillna("unmatched")
+        h["is_negative_control"] = m.isolation_source.eq("Negative control")
+    elif acc == "PRJNA1080555":        # IMMProveCF: whole-year age at each visit + exact dates
+        h["subject"] = m.isolate.astype(str)
+        h["age_years"] = ages_from_visits(m.isolate, m.age, m.collection_date)
+        h["day"] = (pd.to_datetime(m.collection_date, errors="coerce")
+                    - pd.to_datetime(m.collection_date, errors="coerce").groupby(m.isolate).transform("min")).dt.days
+        h["sample_type"] = m.tissue.str.lower()
+        h["clinical_state"] = m.treatment.map({"none, baseline": "baseline", "Elex/Tez/Iva": "ETI"})
+        h["cf_status"] = np.where(m.disease.eq("Cystic fibrosis"), "CF", "nonCF")
+        h["is_negative_control"] = False
+    elif acc == "PRJNA1119982":        # OrkambiKIDS: enrolment age + exact visit dates
+        h["subject"] = m.host_subject_id.astype(str)
+        h["age_years"] = ages_from_visits(m.host_subject_id, m.host_age, m.collection_date)
+        h["day"] = (pd.to_datetime(m.collection_date, errors="coerce")
+                    - pd.to_datetime(m.collection_date, errors="coerce").groupby(m.host_subject_id).transform("min")).dt.days
+        h["sample_type"] = m.host_tissue_sampled.str.lower()
+        h["clinical_state"] = "LUM/IVA"
+        h["cf_status"] = "CF"
+        h["is_negative_control"] = False
+    elif acc == "PRJNA594304":         # decimal ages; non-human rows are blanks or mock communities
+        human = m.host.eq("Homo sapiens")
+        h["subject"] = pd.to_numeric(m.host_subject_id, errors="coerce").astype("Int64").astype(str).where(human)
+        h["age_years"] = pd.to_numeric(m.host_age.astype(str).str.extract(r"([\d.]+)")[0], errors="coerce")
+        # 10 "human" rows have no subject, age or date (aliases like C1GD3): unusable -> "unknown"
+        h["cf_status"] = np.select([~human, m.host_subject_id.isna()], ["control", "unknown"], "CF")
+        h["is_negative_control"] = ~human
+    return h.reindex(columns=COLS)
+
+
+def muhlebach():
+    """AREST CF BAL (Muhlebach 2018 S12): already summarized by the authors, genus level + culture."""
+    f = DATA / "ppat.1006798.s012.xlsx"
+    if not f.exists():
+        return None
+    x = pd.read_excel(f, header=22)
+    x = x[x.SampleID.astype(str).str.match(r"^[A-Z]\.\d")]
+    num = lambda s: pd.to_numeric(s.astype(str).replace("ND", "0"), errors="coerce")
+    # Cultured_* is blank where the organism was not cultured (culture-negative -> 0 CFU).
+    # *_in_16S is only reported for cultured organisms: "ND" = cultured but absent from 16S (-> 0),
+    # blank = not reported (left missing; it is NOT evidence of absence).
+    h = pd.DataFrame({
+        "dataset": "Muhlebach2018_AREST_CF", "run_accession": x.SampleID,
+        "subject": x.SampleID.str.replace(r"[A-Z]$", "", regex=True),
+        "age_years": pd.to_numeric(x.Age, errors="coerce"), "sample_type": "BAL", "cf_status": "CF",
+        "is_negative_control": False,
+        "pseudomonas_genus_rel": num(x.Pseudomonas_in_16S),
+        "staph_genus_rel": num(x.Staphylococcus_in_16S),
+        "pa_culture_cfu_per_ml": pd.to_numeric(x.Cultured_Pseudomonas, errors="coerce").fillna(0),
+        "sa_culture_cfu_per_ml": pd.to_numeric(x.Cultured_Staphylococcus, errors="coerce").fillna(0),
+    })
+    return h
+
+
+def main():
+    """Build the per-dataset tables, harmonize them, add the Muhlebach rows, and save pa_sa_combined.csv."""
+    accs = sys.argv[1:] or [a for a in DATASETS if (OUT / a / ".dada2.done").exists()]
+    for acc in accs:
+        per_dataset(acc)
+    parts = [harmonize(a, pd.read_csv(OUT / a / "pa_sa_by_sample.csv", low_memory=False))
+             for a in DATASETS if (OUT / a / "pa_sa_by_sample.csv").exists()]
+    mu = muhlebach()
+    if mu is not None:
+        parts.append(mu)
+    if parts:
+        comb = pd.concat(parts, ignore_index=True)
+        comb.to_csv(OUT / "pa_sa_combined.csv", index=False)
+        print(f"pa_sa_combined.csv: {len(comb)} rows from {comb.dataset.nunique()} datasets "
+              f"({', '.join(comb.dataset.unique())})")
+
+
+if __name__ == "__main__":
+    main()
+\end{lstlisting}
+
+\subsubsection*{\texttt{processing/04\_clean\_fit\_table.py}}
+\addcontentsline{toc}{subsubsection}{\texttt{processing/04\_clean\_fit\_table.py}}
+Keeps CF samples with at least 1,000 reads, defines presence (abundance $>0.01$) and the infection state (SA, PA, both, none), and writes \texttt{pa\_sa\_fit.csv}.
+\\ \textit{Run:} \texttt{python processing/04\_clean\_fit\_table.py}
+
+\begin{lstlisting}[language=Python]
+"""
+Step 4: clean the combined table into processed/clean/pa_sa_fit.csv (CF samples, >= 1000 reads,
+presence = abundance > 0.01, state = SA/PA/both/none).
+
+Usage (from the CF_Math folder, after steps 01-03 have run for every dataset):
+    python processing/04_clean_fit_table.py
+"""
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parent.parent          # CF_Math/
+RAW_PATH = ROOT / "processed" / "pa_sa_combined.csv"
+OUT_DIR = ROOT / "processed" / "clean"
+
+THRESH = 0.01        # genus relative abundance > THRESH counts as present
+MIN_READS = 1000     # minimum filtered bacterial reads per sequenced sample
+MUHL = "Muhlebach2018_AREST_CF"
+
+
+def main():
+    """Filter to usable CF samples, add genus abundances, presence/state and IDs, then save the tables."""
+    pd.set_option("display.width", 200)
+    df = pd.read_csv(RAW_PATH, low_memory=False)
+    print(f"{RAW_PATH.name}: {df.shape[0]} rows from {df.dataset.nunique()} datasets")
+
+    # ---- drop rows that never belong in model data ----
+    log = [("start", len(df))]
+    df = df[df["dataset"] != "PRJNA638906"]                          # O'Connor: no CF status or ages
+    log.append(("drop PRJNA638906", len(df)))
+    df = df[~df["is_negative_control"].fillna(False).astype(bool)]   # blanks / reagent / mock controls
+    log.append(("drop negative controls", len(df)))
+    df = df[df["cf_status"] == "CF"]                                 # healthy, unmatched, unknown
+    log.append(("keep cf_status == 'CF'", len(df)))
+    is_muhl = df["dataset"] == MUHL                                  # no read counts: exempt from depth filter
+    df = df[is_muhl | (df["total_reads"] >= MIN_READS)].copy()
+    log.append((f"drop total_reads < {MIN_READS} or missing", len(df)))
+    print(pd.DataFrame(log, columns=["step", "rows_left"]).to_string(index=False))
+
+    # ---- abundance columns (genus level) ----
+    is_muhl = df["dataset"] == MUHL
+    rel = ["pa_species_rel", "sa_species_rel", "pseudomonas_genus_rel", "staph_genus_rel"]
+    n_nan = int(df.loc[~is_muhl, rel].isna().sum().sum())
+    n_out = int(((df[rel] < 0) | (df[rel] > 1)).sum().sum())
+    if n_nan or n_out:
+        print(f"WARNING: {n_nan} missing and {n_out} out-of-range abundances in sequenced rows")
+    df["P"] = df["pseudomonas_genus_rel"]
+    df["S"] = df["staph_genus_rel"]
+
+    # ---- presence and infection state ----
+    # sequenced: genus > THRESH; Muhlebach: culture CFU > 0 (16S only reported for cultured organisms)
+    df["pa_present"] = np.where(is_muhl, df["pa_culture_cfu_per_ml"].fillna(0) > 0, df["P"] > THRESH)
+    df["sa_present"] = np.where(is_muhl, df["sa_culture_cfu_per_ml"].fillna(0) > 0, df["S"] > THRESH)
+    df["state"] = np.select([df["pa_present"] & df["sa_present"], df["pa_present"], df["sa_present"]],
+                            ["both", "PA", "SA"], default="none")
+
+    # ---- IDs, age bins, repeat samples, fit flag ----
+    df["subject_id"] = df["dataset"] + "_" + df["subject"].astype(str)   # labels unique only within a dataset
+    df["age_bin"] = pd.cut(df["age_years"], [0, 1, 6, 12, 18, 25, 35, 100], right=False)
+    # same subject at the same age/day (sputum A/B pairs, throat + sputum at one visit, re-runs)
+    key = ["subject_id", "age_years", "day"]
+    df["n_same_timepoint"] = df.groupby(key, dropna=False)["run_accession"].transform("size")
+    df["use_for_fit"] = ~is_muhl
+
+    cols = ["dataset", "subject_id", "subject", "run_accession", "age_years", "age_bin", "day",
+            "sample_type", "clinical_state", "total_reads", "P", "S",
+            "pa_present", "sa_present", "state",
+            "pa_species_rel", "sa_species_rel", "pa_culture_cfu_per_ml", "sa_culture_cfu_per_ml",
+            "n_same_timepoint", "use_for_fit"]
+    clean = (df.reindex(columns=cols).sort_values(["dataset", "subject_id", "age_years", "day"])
+             .reset_index(drop=True))
+
+    missing_age = clean["age_years"].isna()
+    if missing_age.any():
+        raise SystemExit(f"{int(missing_age.sum())} rows have no age, e.g. "
+                         f"{clean.loc[missing_age, ['dataset', 'run_accession']].head(3).to_dict('records')}")
+    assert clean["run_accession"].is_unique
+    assert clean.loc[clean["use_for_fit"], ["P", "S"]].notna().all().all()
+
+    print("\n" + clean.groupby("dataset").agg(
+        samples=("run_accession", "size"), patients=("subject_id", "nunique"),
+        age_min=("age_years", "min"), age_max=("age_years", "max")).round(2).to_string())
+    print("\n" + pd.crosstab(clean["age_bin"], clean["state"], normalize="index").round(2).to_string())
+
+    OUT_DIR.mkdir(exist_ok=True)
+    clean[clean["use_for_fit"]].to_csv(OUT_DIR / "pa_sa_fit.csv", index=False)
+    clean[~clean["use_for_fit"]].to_csv(OUT_DIR / "pa_sa_muhlebach_supp.csv", index=False)
+    print(f"\nSaved {OUT_DIR / 'pa_sa_fit.csv'} ({int(clean.use_for_fit.sum())} rows) and pa_sa_muhlebach_supp.csv")
+
+
+if __name__ == "__main__":
+    main()
+\end{lstlisting}
+
+\subsubsection*{\texttt{processing/05\_average\_duplicates.py}}
+\addcontentsline{toc}{subsubsection}{\texttt{processing/05\_average\_duplicates.py}}
+Averages samples taken from the same patient at the same age into one sample, giving the table used for every result, \texttt{pa\_sa\_fit\_dupavg.csv}.
+\\ \textit{Run:} \texttt{python processing/05\_average\_duplicates.py}
+
+\begin{lstlisting}[language=Python]
+"""
+Step 5: average samples from the same patient at the same age into one sample.
+In: processed/clean/pa_sa_fit.csv   Out: processed/clean/pa_sa_fit_dupavg.csv (used for all results)
+
+Usage (from the CF_Math folder):
+    python processing/05_average_duplicates.py
+Later scripts use the averaged table with:
+    CF_DATA=processed/clean/pa_sa_fit_dupavg.csv CF_RESULTS=results/dupavg python <script>.py
+"""
+
+import os
+
+import numpy as np
+import pandas as pd
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+IN = os.path.join(ROOT, "processed", "clean", "pa_sa_fit.csv")
+OUT = os.path.join(ROOT, "processed", "clean", "pa_sa_fit_dupavg.csv")
+KEY = ["dataset", "subject", "age_years"]   # samples sharing all three are the same timepoint
+PRESENT = 0.01                              # abundance above this counts as "present" (same as step 4)
+
+
+def main():
+    """Group same-timepoint samples, average P and S, recompute presence/state, and save."""
+    df = pd.read_csv(IN)
+    # Why average: several samples at one visit (e.g. sputum A/B pairs, throat + sputum) are not
+    # independent observations, and the model has no way to explain two different values at one age.
+    first = df.groupby(KEY, as_index=False, sort=False).first()
+    means = df.groupby(KEY, as_index=False, sort=False)[["P", "S"]].mean()
+    out = first.drop(columns=["P", "S"]).merge(means, on=KEY)
+    # Recompute presence and state from the averaged abundances.
+    pa, sa = out.P > PRESENT, out.S > PRESENT
+    out["state"] = np.select([pa & sa, pa, sa], ["both", "PA", "SA"], "none")
+    out["pa_present"], out["sa_present"] = pa, sa
+    # Same columns and order as the input table, sorted by patient and age.
+    out = out[df.columns].sort_values(KEY).reset_index(drop=True)
+    out.to_csv(OUT, index=False)
+    changed = (out.groupby("state").size() - df.groupby("state").size()).to_dict()
+    print(f"{len(df)} samples -> {len(out)} ({len(df) - len(out)} same-timepoint samples merged)")
+    print(f"change in samples per state: {changed}")
+    print(f"Saved {OUT}")
+
+
+if __name__ == "__main__":
+    main()
+\end{lstlisting}
+
+\subsection{Programs: Figures}
+\label{sec:app-figures}
+
+\subsubsection*{\texttt{analysis/poster\_option2.py}}
+\addcontentsline{toc}{subsubsection}{\texttt{analysis/poster\_option2.py}}
+Dominance accuracy (balanced accuracy), the Spearman trend test, $R^2$ on individual trajectories, and the equilibrium, PA-share and confusion-matrix figures.
+\\ \textit{Run:} \texttt{python analysis/poster\_option2.py}
+
+\begin{lstlisting}[language=Python]
+"""
+Figures and tables for option 2: K lines, equilibrium vs age, PA share, dominance accuracy
+(balanced accuracy), Spearman trend per patient, and R^2 on co-infected trajectories.
+Output: <RESULTS>/poster_option2/ (figures fig1-fig8, dominance_metrics.csv, trend.csv, r2_option2.csv).
+Run fit_linear_K_age.py, refit_r_coinfected.py and simulate_trajectories.py first.
+
+Usage:
+    CF_DATA=processed/clean/pa_sa_fit_dupavg.csv CF_RESULTS=results/dupavg python analysis/poster_option2.py
+"""
+
+import json
+import os
+import shutil
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for sub in ("model", "age_groups", "analysis"):
+    sys.path.insert(0, os.path.join(ROOT, sub))
+
+import matplotlib  # noqa: E402
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+from scipy import stats  # noqa: E402
+
+from fit_utils import RESULTS, coinfected_trajectories, load_data  # noqa: E402
+from fit_linear_K_age import Kage, equilibrium  # noqa: E402
+
+OUT = os.path.join(RESULTS, "poster_option2")
+C = {"S": "#eb6834", "P": "#2a78d6"}
+INK, INK2, GRID, SURF = "#1d2420", "#52514e", "#e6e5e0", "#fcfcfb"
+BANDS = [0, 1, 18, 30, np.inf]
+BAND_LABELS = ["<1", "1-18", "18-30", "30+"]
+CLASSES = ["infant (<1)", "child (1-18)", "adult (18+)"]
+STATES = ["SA", "both", "PA", "none"]
+
+
+def style(ax):
+    """Shared plot styling (background, grid, no top/right axis lines)."""
+    ax.set_facecolor(SURF)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.grid(color=GRID, lw=0.8)
+    ax.set_axisbelow(True)
+
+
+def copy(src, name):
+    """Copy a figure or table made by another script into the output folder (warn if it is missing)."""
+    if os.path.exists(src):
+        shutil.copy(src, os.path.join(OUT, name))
+    else:
+        print(f"missing (run its script first): {src}")
+
+
+def dominance(obs, pred):
+    """
+    Agreement between observed and predicted dominance labels (1 = PA-dominant, 0 = SA-dominant):
+    accuracy, hit rate for each class, and balanced accuracy (mean of the two hit rates).
+    """
+    obs, pred = np.asarray(obs), np.asarray(pred)
+    tpr = (pred[obs == 1] == 1).mean() if (obs == 1).any() else np.nan
+    tnr = (pred[obs == 0] == 0).mean() if (obs == 0).any() else np.nan
+    return {"n": len(obs), "pct_PA_dominant_obs": 100 * obs.mean(), "accuracy": (obs == pred).mean(),
+            "balanced_accuracy": np.nanmean([tpr, tnr]),
+            "hit_rate_PA": tpr, "hit_rate_SA": tnr}
+
+
+def main():
+    """Load the fitted parameters, compute every table, draw figures 3, 5, 6 and 7, copy the rest."""
+    os.makedirs(OUT, exist_ok=True)
+    df = load_data()
+    df["pid"] = df.dataset + "|" + df.subject.astype(str)      # unique patient ID across studies
+    K = Kage()
+    q = json.load(open(os.path.join(RESULTS, "r_refit_coinfected", "params.json")))["full"]
+    j = {"r_s": q["r_s"], "r_p": q["r_p"]}
+    a_sp, a_ps = q["alpha_sp"], q["alpha_ps"]
+    # Coexistence point at age(s) a, clipped at 0 where it leaves the positive quadrant.
+    eq = lambda a: tuple(np.maximum(v, 0) for v in equilibrium(np.asarray(a, float), a_sp, a_ps, K))
+    # K_s(a) = K_p(a) and (1 + a_ps) K_s(a) = (1 + a_sp) K_p(a) are both linear in a, so solve exactly.
+    # The second is S* = P*: subtracting the two formulas for S* and P* gives this condition.
+    k_cross = (K.s0 - K.p0) / (K.p1 - K.s1)
+    e_cross = ((1 + a_ps) * K.s0 - (1 + a_sp) * K.p0) / ((1 + a_sp) * K.p1 - (1 + a_ps) * K.s1)
+    sim = os.path.join(RESULTS, "simulations", "option2_full_rrefit", "crossover_summary.csv")
+    sim_cross = pd.read_csv(sim).query("start_age <= 10").crossover_median.median() if os.path.exists(sim) else np.nan
+
+    # ---------- parameters ----------
+    pd.DataFrame([
+        {"parameter": "K_s(age)", "value": f"{K.s0:.4f} {K.s1:+.5f}(*@$\cdot$@*)age", "source": "linear fit to per-patient single-species SA peaks"},
+        {"parameter": "K_p(age)", "value": f"{K.p0:.4f} {K.p1:+.5f}(*@$\cdot$@*)age", "source": "linear fit to per-patient single-species PA peaks"},
+        {"parameter": "r_s", "value": f"{j['r_s']:.3f} per year", "source": "fitted with the alphas to co-infected trajectories (full mode), K(age) fixed"},
+        {"parameter": "r_p", "value": f"{j['r_p']:.3f} per year", "source": "fitted with the alphas to co-infected trajectories (full mode), K(age) fixed"},
+        {"parameter": "alpha_sp", "value": f"{a_sp:.4f}", "source": f"fitted with r; at its upper limit {q['alpha_sp_limit']:.4f} (S* > 0 at the oldest age in the data)"},
+        {"parameter": "alpha_ps", "value": f"{a_ps:.4f}", "source": "fitted with r to co-infected trajectories (full mode)"},
+        {"parameter": "K lines cross (K_s = K_p)", "value": f"{k_cross:.1f} y", "source": "from the two K lines"},
+        {"parameter": "equilibrium crossover (S* = P*)", "value": f"{e_cross:.1f} y", "source": "(1+a_ps)K_s = (1+a_sp)K_p"},
+        {"parameter": "simulated crossover (runs started at age 10 or younger)", "value": f"{sim_cross:.2f} y", "source": "analysis/simulate_trajectories.py --option 2 --r-source coinfected"},
+    ]).to_csv(os.path.join(OUT, "params_option2.csv"), index=False)
+
+    # ---------- dominance: does the model pick the right dominant species? ----------
+    # Compared models: option 2; K(age) with no competition; always guessing the more common species.
+    sets = {
+        "all samples with PA or SA": df[df.state.isin(["PA", "SA", "both"]) & (df.S + df.P > 0.02)],
+        "co-infected samples only": df[(df.state == "both") & (df.S + df.P > 0.02)],
+        "single-species samples only": df[df.state.isin(["PA", "SA"]) & (df.S + df.P > 0.02)],
+    }
+    rows, band_rows = [], []
+    for sname, d in sets.items():
+        d = d.copy()
+        obs = (d.P > d.S).astype(int).to_numpy()
+        a = d.age_years.to_numpy()
+        s2, p2 = eq(a)
+        models = {"option 2 (linear K + competition)": (p2 > s2).astype(int),
+                  "K only, no competition (alphas = 0)": (K.Kp(a) > K.Ks(a)).astype(int),
+                  "baseline: always the majority species": np.full(len(a), int(obs.mean() >= 0.5))}
+        for m, pred in models.items():
+            rows.append({"sample_set": sname, "model": m, **dominance(obs, pred)})
+        d["band"] = pd.cut(d.age_years, BANDS, right=False, labels=BAND_LABELS)
+        d["obs"] = obs
+        d["opt2"] = models["option 2 (linear K + competition)"]
+        b = d.groupby("band", observed=True).agg(samples=("obs", "size"), patients=("pid", "nunique"),
+                                                 pct_PA_dominant_data=("obs", "mean"),
+                                                 pct_PA_dominant_option2=("opt2", "mean"))
+        b[["pct_PA_dominant_data", "pct_PA_dominant_option2"]] *= 100
+        b.insert(0, "sample_set", sname)
+        band_rows.append(b.reset_index())
+    dom = pd.DataFrame(rows)
+    dom.to_csv(os.path.join(OUT, "dominance_metrics.csv"), index=False)
+    pd.concat(band_rows).to_csv(os.path.join(OUT, "band_dominance.csv"), index=False)
+
+    # ---------- R^2: predicting individual visits along each co-infected trajectory ----------
+    # Benchmarks: the overall mean, the mean of each age band, and persistence (first value carried forward).
+    import fit_linear_K_age as flk
+    r2rows = []
+    for mode in ("coinfected", "full"):
+        trajs = coinfected_trajectories(df, mode, 3)
+        c, carry = flk.scores(trajs, (j["r_s"], j["r_p"]), (a_sp, a_ps), K)
+        sst = np.sum((c["S"] - c["S"].mean()) ** 2) + np.sum((c["P"] - c["P"].mean()) ** 2)
+        sse = np.sum((c["S"] - c["Sh"]) ** 2) + np.sum((c["P"] - c["Ph"]) ** 2)
+        ages = np.concatenate([t[1:] for t, _S, _P in trajs])
+        bd = pd.DataFrame({"S": c["S"], "P": c["P"], "band": pd.cut(ages, BANDS, right=False)})
+        bm = bd.groupby("band", observed=True)[["S", "P"]].transform("mean")
+        ss_band = np.sum((bd.S - bm.S) ** 2) + np.sum((bd.P - bm.P) ** 2)
+        r2rows.append({"trajectories": mode, "patients": len(trajs), "n_scored": len(c["S"]),
+                       "R2_vs_mean": 1 - sse / sst, "R2_of_ageband_means_alone": 1 - ss_band / sst,
+                       "R2_persistence": 1 - carry / sst})
+    m = pd.DataFrame(r2rows)
+    m.to_csv(os.path.join(OUT, "r2_option2.csv"), index=False)
+
+    # ---------- trend: does a patient's PA share rise with age? (data only, no model) ----------
+    tr = []
+    for sname in ("all samples with PA or SA", "co-infected samples only"):
+        d = sets[sname]
+        d = d.assign(D=d.P / (d.S + d.P))
+        pm = d.groupby("pid").agg(age=("age_years", "mean"), D=("D", "mean"))
+        r, pv = stats.spearmanr(pm.age, pm.D)
+        tr.append({"sample_set": sname, "patients": len(pm), "samples": len(d), "spearman_rho": r, "p_value": pv})
+    pd.DataFrame(tr).to_csv(os.path.join(OUT, "trend.csv"), index=False)
+
+    # ---------- transitions: state (SA / both / PA / none) now vs at the patient's next sample ----------
+    trans = []
+    for _k, g in df.groupby(["dataset", "subject"]):
+        g = g.sort_values("age_years")
+        s, a = g.state.to_numpy(), g.age_years.to_numpy()
+        for i in range(len(g) - 1):
+            cls = CLASSES[0] if a[i] < 1 else CLASSES[1] if a[i] < 18 else CLASSES[2]
+            trans.append({"age_class": cls, "from": s[i], "to": s[i + 1]})
+    trans = pd.DataFrame(trans)
+    tt = []
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4.9), facecolor=SURF)
+    for ax, cls in zip(axes, CLASSES):
+        q = trans[trans.age_class == cls]
+        ct = pd.crosstab(q["from"], q["to"]).reindex(index=STATES, columns=STATES, fill_value=0)
+        pr = ct.div(ct.sum(axis=1).replace(0, np.nan), axis=0)
+        for f in STATES:
+            for t in STATES:
+                tt.append({"age_class": cls, "from": f, "to": t, "count": int(ct.loc[f, t]),
+                           "row_total": int(ct.loc[f].sum()), "probability": pr.loc[f, t]})
+        ax.imshow(pr.to_numpy(float), cmap="Greens", vmin=0, vmax=1)
+        for i in range(4):
+            for k in range(4):
+                v = pr.iloc[i, k]
+                if np.isfinite(v):
+                    ax.text(k, i, f"{v:.2f}\n({ct.iloc[i, k]})", ha="center", va="center", fontsize=9,
+                            color="white" if v > 0.55 else INK)
+        ax.set_xticks(range(4), ["SA only", "both", "PA only", "neither"])
+        ax.set_yticks(range(4), [f"{s} (n={int(ct.loc[s].sum())})".replace("SA ", "SA only ").replace("PA ", "PA only ")
+                                 .replace("none", "neither") for s in STATES])
+        ax.set_xlabel("State at the next sample", color=INK2)
+        ax.set_title(cls, loc="left", fontweight="bold", fontsize=11)
+    axes[0].set_ylabel("State now", color=INK2)
+    fig.suptitle("Observed transitions between consecutive samples of the same patient (row = probability, (count))",
+                 x=0.01, ha="left", fontsize=10, color=INK2)
+    fig.tight_layout()
+    fig.savefig(os.path.join(OUT, "fig7_transition_matrix.png"), dpi=150, facecolor=SURF)
+    plt.close(fig)
+    pd.DataFrame(tt).to_csv(os.path.join(OUT, "transitions.csv"), index=False)
+
+    # ---------- fig 3: S*(age) and P*(age) ----------
+    ages = np.linspace(0.05, 55, 500)
+    s2, p2 = eq(ages)
+    fig, ax = plt.subplots(figsize=(9, 5.4), facecolor=SURF)
+    style(ax)
+    ax.plot(ages, s2, color=C["S"], lw=3, label="S. aureus (S*)")
+    ax.plot(ages, p2, color=C["P"], lw=3, label="P. aeruginosa (P*)")
+    ax.axvline(e_cross, color=INK, lw=1, ls=":")
+    ax.annotate(f"crossover at {e_cross:.1f} years", (e_cross, 0.6), xytext=(6, 0), textcoords="offset points",
+                fontsize=10)
+    ax.set_xlabel("Age (years)", color=INK2)
+    ax.set_ylabel("Equilibrium relative abundance", color=INK2)
+    ax.set_ylim(0, 0.8)
+    ax.set_xlim(0, 55)
+    ax.set_title("Model equilibrium shifts from SA to PA with age", loc="left", fontweight="bold")
+    ax.legend(frameon=False, fontsize=10, loc="upper left")
+    fig.tight_layout()
+    fig.savefig(os.path.join(OUT, "fig3_equilibrium_option2.png"), dpi=150, facecolor=SURF)
+    plt.close(fig)
+
+    # ---------- fig 5: PA share vs age: patient means, band means, model D* and the no-competition line ----------
+    d = sets["all samples with PA or SA"].copy()
+    d["D"] = d.P / (d.S + d.P)
+    pm = d.groupby("pid").agg(age=("age_years", "mean"), D=("D", "mean"), n=("D", "size"))
+    d["band"] = pd.cut(d.age_years, BANDS, right=False, labels=BAND_LABELS)
+    bm = d.groupby("band", observed=True).agg(age=("age_years", "median"), D=("D", "mean"))
+    fig, ax = plt.subplots(figsize=(9, 5.2), facecolor=SURF)
+    style(ax)
+    ax.scatter(pm.age, pm.D, s=np.clip(pm.n * 3, 8, 90), color="#9aa39e", alpha=0.5, edgecolor="none",
+               label="patient mean PA share (size = samples)")
+    ax.plot(bm.age, bm.D, "s", color=INK, ms=9, label="observed mean, age bands <1 / 1-18 / 18-30 / 30+")
+    ax.plot(ages, p2 / (s2 + p2), color="#14805f", lw=2.6, label="option 2: P*/(S*+P*)")
+    ax.plot(ages, K.Kp(ages) / (K.Ks(ages) + K.Kp(ages)), color=INK2, lw=1.5, ls="--",
+            label="K only, no competition: K_p/(K_s+K_p)")
+    ax.axhline(0.5, color=INK2, lw=0.8)
+    ax.set_xlabel("Age (years)", color=INK2)
+    ax.set_ylabel("PA share  P / (S + P)", color=INK2)
+    ax.set_ylim(-0.02, 1.02)
+    ax.set_xlim(0, 55)
+    ax.set_title("PA share rises with age: data vs model", loc="left", fontweight="bold")
+    ax.legend(frameon=False, fontsize=8, loc="lower right")
+    fig.tight_layout()
+    fig.savefig(os.path.join(OUT, "fig5_pa_share_option2.png"), dpi=150, facecolor=SURF)
+    plt.close(fig)
+
+    # ---------- copies of figures made by other scripts ----------
+    root_results = os.path.join(ROOT, "results")
+    copy(os.path.join(root_results, "data_overview", "age_overview_v2.png"), "fig1_age_overview.png")
+    copy(os.path.join(RESULTS, "carrying_capacity", "K_by_age.png"), "fig2_K_by_age.png")
+    sd = os.path.join(RESULTS, "simulations", "option2_full_rrefit")
+    copy(os.path.join(sd, "timeseries.png"), "fig4_simulation_timeseries.png")
+    copy(os.path.join(sd, "first_year.png"), "fig4b_simulation_first_year.png")
+    copy(os.path.join(sd, "crossover_hist.png"), "fig4c_crossover_hist.png")
+    copy(os.path.join(sd, "crossover_summary.csv"), "simulation_crossover_summary.csv")
+    ex = os.path.join(RESULTS, "model_options", "transition", "explainer")
+    # fig 6: confusion matrices with the poster parameters (always-PA baseline vs option 2)
+    d = sets["all samples with PA or SA"]
+    obs6 = (d.P > d.S).astype(int).to_numpy()
+    s6, p6 = eq(d.age_years.to_numpy())
+    preds = {"Always guess PA (the majority)": np.ones_like(obs6), "Option 2": (p6 > s6).astype(int)}
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4.2), facecolor=SURF)
+    for ax, (name, pred) in zip(axes, preds.items()):
+        mm = np.array([[np.sum((obs6 == 1) & (pred == 1)), np.sum((obs6 == 1) & (pred == 0))],
+                       [np.sum((obs6 == 0) & (pred == 1)), np.sum((obs6 == 0) & (pred == 0))]])
+        dm = dominance(obs6, pred)
+        ax.imshow(mm, cmap="Greens", vmin=0, vmax=mm.sum())
+        for i in range(2):
+            for k in range(2):
+                ax.text(k, i, f"{mm[i, k]}", ha="center", va="center", fontsize=14,
+                        color="white" if mm[i, k] > mm.sum() * 0.45 else INK)
+        ax.set_xticks([0, 1], ["model says PA", "model says SA"])
+        ax.set_yticks([0, 1], ["observed PA > SA", "observed SA > PA"])
+        ax.set_title(f"{name}\naccuracy {dm['accuracy']:.2f}, balanced accuracy {dm['balanced_accuracy']:.2f}",
+                     loc="left", fontweight="bold", fontsize=10)
+    fig.tight_layout()
+    fig.savefig(os.path.join(OUT, "fig6_dominance_confusion.png"), dpi=150, facecolor=SURF)
+    plt.close(fig)
+    copy(os.path.join(ex, "spearman_patients.png"), "fig8_trend_patients.png")
+
+    with pd.option_context("display.width", 220):
+        print(pd.read_csv(os.path.join(OUT, "params_option2.csv")).to_string(index=False))
+        print(dom.to_string(index=False, float_format=lambda x: f"{x:.3f}"))
+        print(pd.concat(band_rows).to_string(index=False, float_format=lambda x: f"{x:.1f}"))
+        print(pd.DataFrame(tr).to_string(index=False))
+        print(m.to_string(index=False, float_format=lambda x: f"{x:.3f}"))
+        print(pd.DataFrame(tt).pivot_table(index=["age_class", "from"], columns="to", values="probability")
+              .round(2).to_string())
+    print(f"Saved to {OUT}")
+
+
+if __name__ == "__main__":
+    main()
+\end{lstlisting}
+
+\subsubsection*{\texttt{analysis/poster\_simulation.py}}
+\addcontentsline{toc}{subsubsection}{\texttt{analysis/poster\_simulation.py}}
+Figure of the simulated trajectories settling onto the moving equilibrium.
+\\ \textit{Run:} \texttt{python analysis/poster\_simulation.py}
+
+\begin{lstlisting}[language=Python]
+"""
+Simulation figure: 78 runs from the (S0, P0) grid at two start ages, with the moving equilibrium
+S*(age), P*(age) and the crossover marked. Output: <RESULTS>/poster_option2/fig4_poster_simulation.png
+
+Usage (from the CF_Math folder):
+    CF_DATA=processed/clean/pa_sa_fit_dupavg.csv CF_RESULTS=results/dupavg python analysis/poster_simulation.py
+    ... --start-ages 0.1 10 --width 19 --height 8
+"""
+
+import argparse
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "model"))
+sys.path.insert(0, os.path.join(ROOT, "analysis"))
+
+import matplotlib  # noqa: E402
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+
+from fit_utils import RESULTS  # noqa: E402
+from simulate_trajectories import equilibrium, load_params, simulate  # noqa: E402
+
+C = {"S": "#e0622e", "P": "#1f6fd1"}
+INK = "#000000"
+plt.rcParams.update({"text.color": INK, "axes.labelcolor": INK, "xtick.color": INK, "ytick.color": INK,
+                     "axes.edgecolor": INK, "xtick.labelsize": 16, "ytick.labelsize": 16, "axes.linewidth": 1.3})
+
+
+def main():
+    """Simulate the grid of runs for each start age and draw one panel per start age."""
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--start-ages", type=float, nargs="+", default=[0.1, 15])
+    ap.add_argument("--width", type=float, default=12.5)
+    ap.add_argument("--height", type=float, default=9.5)
+    ap.add_argument("--n-grid", type=int, default=12)
+    args = ap.parse_args()
+
+    p = load_params(2, "full")
+    grid = np.linspace(0.01, 0.95, args.n_grid)
+    # Equilibrium crossover: first age where P* - S* changes from <= 0 to > 0 (0.001-year grid).
+    fine = np.linspace(0, 55, 55001)
+    ef = equilibrium(fine, p)
+    d = ef[:, 1] - ef[:, 0]
+    i = np.where((d[:-1] <= 0) & (d[1:] > 0))[0]
+    eq_cross = float(fine[i[0] + 1]) if len(i) else np.nan
+    ages = np.linspace(0, 55, 1101)
+    eq = equilibrium(ages, p)
+
+    fig, axes = plt.subplots(1, len(args.start_ages), figsize=(args.width, args.height), sharey=True,
+                             facecolor="white")
+    for ax, a0 in zip(np.atleast_1d(axes), args.start_ages):
+        runs = []
+        for S0 in grid:
+            for P0 in grid:
+                if S0 + P0 <= 1:
+                    t, y = simulate(p, a0, S0, P0)
+                    runs.append((t, y))
+        # settling: first age after which every run stays within 0.05 of the equilibrium
+        t0 = runs[0][0]
+        e = equilibrium(t0, p)
+        dev = np.max([np.maximum(np.abs(y[0] - e[:, 0]), np.abs(y[1] - e[:, 1])) for _t, y in runs], axis=0)
+        bad = np.where(dev > 0.05)[0]
+        settle = float(t0[bad[-1] + 1]) if len(bad) and bad[-1] + 1 < len(t0) else a0
+        # simulated crossover: last S->P switch, median over runs that cross
+        cx = []
+        for t, y in runs:
+            dd = y[1] - y[0]
+            up = np.where((dd[:-1] <= 0) & (dd[1:] > 0))[0]
+            if len(up) and dd[-1] > 0:
+                cx.append(t[up[-1] + 1])
+        sim_cross = float(np.median(cx)) if cx else np.nan
+
+        ax.set_facecolor("white")
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.axvspan(a0, settle, color="#d9d2f0", alpha=0.6, lw=0)
+        for t, y in runs:
+            ax.plot(t, y[0], color=C["S"], lw=0.8, alpha=0.35)
+            ax.plot(t, y[1], color=C["P"], lw=0.8, alpha=0.35)
+        m = ages >= a0
+        ax.plot(ages[m], eq[m, 0], color=C["S"], lw=3.2, ls="--")
+        ax.plot(ages[m], eq[m, 1], color=C["P"], lw=3.2, ls="--")
+        ax.axvline(eq_cross, color=INK, lw=1.6, ls=":")
+        txt = f"S* = P* at {eq_cross:.1f} y"
+        if np.isfinite(sim_cross) and sim_cross > eq_cross + 0.5:
+            ax.axvline(sim_cross, color=INK, lw=1.6)
+            txt += f"\npatients cross\nat {sim_cross:.1f} y"
+        xt = (sim_cross if np.isfinite(sim_cross) and sim_cross > eq_cross + 0.5 else eq_cross) + 0.8
+        ax.text(xt, 0.95, txt, fontsize=15, va="top", color=INK,
+                bbox=dict(facecolor="white", edgecolor="none", alpha=0.9, pad=2))
+        ax.text(a0 + 0.4, 0.04, f"settled\nby age {settle:.0f}", fontsize=14, color="#3d2a7a", va="bottom")
+        ax.set_xlim(a0, 55)
+        ax.set_ylim(0, 1)
+        ax.set_title(f"Start at age {a0:g}", loc="left", fontsize=20, fontweight="bold")
+        ax.set_xlabel("Age (years)", fontsize=18)
+        ax.grid(color="#dddddd", lw=0.8)
+        ax.set_axisbelow(True)
+    np.atleast_1d(axes)[0].set_ylabel("Relative abundance", fontsize=18)
+    h = [plt.Line2D([], [], color=C["S"], lw=2, alpha=0.7), plt.Line2D([], [], color=C["P"], lw=2, alpha=0.7),
+         plt.Line2D([], [], color=C["S"], lw=3.2, ls="--"), plt.Line2D([], [], color=C["P"], lw=3.2, ls="--"),
+         plt.Rectangle((0, 0), 1, 1, color="#d9d2f0")]
+    fig.legend(h, ["S, 78 simulated patients", "P, 78 simulated patients", "S* (equilibrium)", "P* (equilibrium)",
+                   "until all runs within 0.05 of equilibrium"],
+               loc="lower center", ncol=3, fontsize=14, frameon=False, bbox_to_anchor=(0.5, 0.0))
+    fig.tight_layout(rect=(0, 0.11, 1, 1))
+    out = os.path.join(RESULTS, "poster_option2", "fig4_poster_simulation.png")
+    fig.savefig(out, dpi=300, facecolor="white")
+    print(f"equilibrium crossover {eq_cross:.2f}; saved {out}")
+
+
+if __name__ == "__main__":
+    main()
+\end{lstlisting}
+
+\subsubsection*{\texttt{analysis/poster\_phase\_portrait.py}}
+\addcontentsline{toc}{subsubsection}{\texttt{analysis/poster\_phase\_portrait.py}}
+Phase portraits with $K$ frozen at several ages: flow field, nullclines and coexistence point.
+\\ \textit{Run:} \texttt{python analysis/poster\_phase\_portrait.py}
+
+\begin{lstlisting}[language=Python]
+"""
+Phase portraits with K frozen at a few ages (default 1, 19, 40): flow field, nullclines and the
+coexistence point. Output: <RESULTS>/poster_option2/fig9_phase_portraits_by_age.png
+
+Usage (from the CF_Math folder):
+    CF_DATA=processed/clean/pa_sa_fit_dupavg.csv CF_RESULTS=results/dupavg python analysis/poster_phase_portrait.py
+    ... --ages 1 15 30 45
+"""
+
+import argparse
+import json
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "model"))
+
+import matplotlib  # noqa: E402
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
+plt.rcParams.update({"text.color": "#000000", "axes.labelcolor": "#000000", "xtick.color": "#000000", "ytick.color": "#000000", "axes.edgecolor": "#000000", "xtick.labelsize": 17, "ytick.labelsize": 17, "axes.linewidth": 1.2})
+import numpy as np  # noqa: E402
+from scipy.integrate import solve_ivp  # noqa: E402
+
+from fit_utils import RESULTS  # noqa: E402
+
+C = {"S": "#eb6834", "P": "#2a78d6"}
+INK, INK2, GRID, SURF = "#000000", "#1a1a1a", "#bdbdbd", "#ffffff"
+
+
+def main():
+    """Read the parameters, simulate one patient from birth, and draw one phase portrait per age."""
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--ages", type=float, nargs="+", default=[1, 19.1, 40])
+    args = ap.parse_args()
+
+    j = json.load(open(os.path.join(RESULTS, "age_groups", "linear_K", "params.json")))
+    (s0, s1), (p0, p1) = j["K_linear"]["K_s"], j["K_linear"]["K_p"]
+    r_s, r_p = j["r_s"], j["r_p"]
+    a_sp, a_ps = j["alphas"]["constant_all_full"]["alpha_sp"], j["alphas"]["constant_all_full"]["alpha_ps"]
+    Ks = lambda a: s0 + s1 * a
+    Kp = lambda a: p0 + p1 * a
+
+    def eq(a):
+        """Coexistence point (S*, P*) at age a."""
+        d = 1 - a_sp * a_ps
+        return (Ks(a) - a_sp * Kp(a)) / d, (Kp(a) - a_ps * Ks(a)) / d
+
+    # one simulated patient from birth, K changing with age
+    def rhs(t, y):
+        """Age-dependent LV right-hand side (K changes with t = age)."""
+        S, P = max(y[0], 0), max(y[1], 0)
+        return [r_s * S * (1 - (S + a_sp * P) / Ks(t)), r_p * P * (1 - (P + a_ps * S) / Kp(t))]
+    sol = solve_ivp(rhs, (0.1, 55), [0.05, 0.05], t_eval=np.linspace(0.1, 55, 3000), method="LSODA", rtol=1e-7)
+
+    ages_path = np.linspace(0, 55, 300)
+    path = np.array([eq(a) for a in ages_path])
+    lim = 0.8                                  # axis limit for S and P
+    # 30 x 30 grid of (P, S) points where the flow field is evaluated.
+    g = np.linspace(0.005, lim, 30)
+    PP, SS = np.meshgrid(g, g)
+
+    fig, axes = plt.subplots(1, len(args.ages), figsize=(6.4 * len(args.ages), 7.9), facecolor=SURF)
+    for ax, age in zip(axes, args.ages):
+        ax.set_facecolor(SURF)
+        ks, kp = Ks(age), Kp(age)
+        # Model right-hand side at every grid point, with K frozen at this age.
+        dS = r_s * SS * (1 - (SS + a_sp * PP) / ks)
+        dP = r_p * PP * (1 - (PP + a_ps * SS) / kp)
+        speed = np.hypot(dS, dP)
+        ax.streamplot(PP, SS, dP, dS, color=speed, cmap=LinearSegmentedColormap.from_list("darkgreys", ["#9a9a9a", "#000000"]), density=1.1, linewidth=0.9, arrowsize=1.0)
+        x = np.linspace(0, lim, 50)
+        ax.plot(x, ks - a_sp * x, color=C["S"], lw=3.2, label="SA nullcline (dS/dt = 0)")
+        ax.plot(x, (kp - x) / a_ps, color=C["P"], lw=3.2, label="PA nullcline (dP/dt = 0)")
+        ax.plot([0, lim], [0, lim], color=INK2, lw=1.4, ls="--", label="S = P")
+        ax.plot(path[:, 1], path[:, 0], color="#555555", lw=1.6, alpha=0.8, label="equilibrium path, age 0 (*@$\rightarrow$@*) 55")
+        m = sol.t <= age
+        if m.sum() > 1:
+            ax.plot(sol.y[1][m], sol.y[0][m], color="#14805f", lw=3, label="one patient from birth")
+            ax.plot(sol.y[1][m][-1], sol.y[0][m][-1], "o", color="#14805f", ms=6)
+        se, pe = eq(age)
+        ax.plot(pe, se, "o", ms=15, color=INK, mec="white", mew=1.5, zorder=5, label="stable coexistence point")
+        dom = "crossover (S* = P*)" if abs(se - pe) < 0.01 else ("SA dominant" if se > pe else "PA dominant")
+        ax.set_title(f"Age {age:g}: {dom}\nS* = {se:.2f}, P* = {pe:.2f}\nK_s = {ks:.2f}, K_p = {kp:.2f}",
+                     loc="left", fontsize=17, fontweight="bold", color=INK)
+        ax.set_xlim(0, lim)
+        ax.set_ylim(0, lim)
+        ax.set_aspect("equal")
+        ax.set_xlabel("P (Pseudomonas, relative abundance)", color=INK, fontsize=18)
+        ax.spines[["top", "right"]].set_visible(False)
+    axes[0].set_ylabel("S (Staphylococcus, relative abundance)", color=INK, fontsize=18)
+    axes[-1].legend(frameon=True, facecolor=SURF, edgecolor="#000000", fontsize=14, loc="upper right", labelcolor=INK)
+    fig.suptitle(f"Phase portraits with K frozen at each age  (r_s = {r_s:.2f}, r_p = {r_p:.2f} per year; "
+                 f"(*@$\alpha$@*)_sp = {a_sp:.2f}, (*@$\alpha$@*)_ps = {a_ps:.2f})", x=0.01, ha="left", fontsize=18, color=INK, fontweight="bold")
+    fig.tight_layout(rect=(0, 0, 1, 0.95))
+    out = os.path.join(RESULTS, "poster_option2", "fig9_phase_portraits_by_age.png")
+    fig.savefig(out, dpi=300, facecolor=SURF)
+    print(f"Saved {out}")
+
+
+if __name__ == "__main__":
+    main()
+\end{lstlisting}
+
+\end{document}

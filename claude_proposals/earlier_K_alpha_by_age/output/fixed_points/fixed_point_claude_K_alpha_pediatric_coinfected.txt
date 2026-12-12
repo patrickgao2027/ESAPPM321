@@ -1,0 +1,46 @@
+=================================================================
+FIXED POINT ANALYSIS: claude_K_alpha_pediatric_coinfected
+K_s = 0.1411184255019841  |  alpha_sp = 0.0  |  alpha_ps = 0.4104734697578877
+r_s = 8.761741465191324  |  r_p = 5.499223839212291
+alpha_sp * alpha_ps = 0.0000  (> 1 => coexistence unstable)
+=================================================================
+
+=================================================================
+Kp/Ks = 2.033222   (K_s=0.1411184255019841, K_p=0.2869250854456347)
+  alpha_sp*K_p/K_s = 0.0000   alpha_ps*K_s/K_p = 0.2019   (both < 1 => positive coexistence point)
+=================================================================
+
+FIXED POINTS
+-------------------------------------------------------
+  Name                   S*          P*  Feasible
+  -------------- ----------  ----------  --------
+  Extinction         0.0000      0.0000  yes
+  SA-only            0.1411      0.0000  yes
+  PA-only            0.0000      0.2869  yes
+  Coexistence        0.1411      0.2290  yes
+
+STABILITY ANALYSIS
+-------------------------------------------------------
+
+  Extinction
+    Feasible:    yes
+    Eigenvalues: [8.761741 5.499224]
+    Stability:   Unstable
+
+  SA-only
+    Feasible:    yes
+    Eigenvalues: [-8.761741  4.389023]
+    Stability:   Saddle
+
+  PA-only
+    Feasible:    yes
+    Eigenvalues: [-5.499224  8.761741]
+    Stability:   Saddle
+
+  Coexistence
+    Feasible:    yes
+    Eigenvalues: [-4.389023 -8.761741]
+    Stability:   Stable
+
+=================================================================
+Done.
